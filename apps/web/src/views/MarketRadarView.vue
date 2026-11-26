@@ -285,17 +285,17 @@ onBeforeUnmount(() => {
                 <th>物品</th>
                 <th class="num">现价</th>
                 <th>信号</th>
-                <th class="num">预赚 / 件</th>
+                <th class="num c-profit">预赚 / 件</th>
                 <!-- 列头口径说明 popover 化（Popover API 渐进增强）：title 原生气泡触屏够不
                      着、延迟大、样式不受控，改为可点开 / 可 Tab 聚焦回车打开的浮层（进出场
                      @starting-style、锚定 anchor 定位，见样式区 .th-q/.th-pop）。:title 绑定
                      popSupported——支持 popover 的新浏览器绑 undefined 不渲染（否则 hover 气
                      泡与浮层构成双提示），不支持的老浏览器保留 title 兜底（见 script 注释）。
                      分位/双源是本页口径最晦涩的两列，说明优先给它们 -->
-                <th class="num q-th" :title="popSupported ? undefined : '近 7 天收盘价分位：≤35% 标绿（贴近低位），≥80% 标红（贴近高位）'">7天分位<button class="th-q q-rank" type="button" popovertarget="radar-pop-rank" aria-label="7 天分位列口径说明">?</button><div popover="auto" id="radar-pop-rank" class="th-pop pop-rank">现价在近 7 天价格区间中的位置：≤35% 标绿（贴近 7 天低位、接近买入参考区），≥80% 标红（贴近高位）。条内两条刻度线为 25% / 80% 参考位，与信号口径的 P25 买入 / P80 卖出一致。</div></th>
+                <th class="num q-th c-rank" :title="popSupported ? undefined : '近 7 天收盘价分位：≤35% 标绿（贴近低位），≥80% 标红（贴近高位）'">7天分位<button class="th-q q-rank" type="button" popovertarget="radar-pop-rank" aria-label="7 天分位列口径说明">?</button><div popover="auto" id="radar-pop-rank" class="th-pop pop-rank">现价在近 7 天价格区间中的位置：≤35% 标绿（贴近 7 天低位、接近买入参考区），≥80% 标红（贴近高位）。条内两条刻度线为 25% / 80% 参考位，与信号口径的 P25 买入 / P80 卖出一致。</div></th>
                 <th class="num c-range">周区间</th>
                 <th>走势</th>
-                <th class="num q-th" :title="popSupported ? undefined : '两路独立曲线的中位偏差，越低越一致；无偏差数据时显示两路重叠小时数（不足 24h 不下双源结论）'">双源<button class="th-q q-cross" type="button" popovertarget="radar-pop-cross" aria-label="双源列口径说明">?</button><div popover="auto" id="radar-pop-cross" class="th-pop pop-cross">两路独立数据源各自拟合价格曲线，取重叠时段的中位偏差：越低越一致、信号越可信；偏差过大时此格标警示色，行内信号已压制为观望。显示「重叠 Nh」表示两路重叠不足 24 小时、未下双源结论。</div></th>
+                <th class="num q-th c-cross" :title="popSupported ? undefined : '两路独立曲线的中位偏差，越低越一致；无偏差数据时显示两路重叠小时数（不足 24h 不下双源结论）'">双源<button class="th-q q-cross" type="button" popovertarget="radar-pop-cross" aria-label="双源列口径说明">?</button><div popover="auto" id="radar-pop-cross" class="th-pop pop-cross">两路独立数据源各自拟合价格曲线，取重叠时段的中位偏差：越低越一致、信号越可信；偏差过大时此格标警示色，行内信号已压制为观望。显示「重叠 Nh」表示两路重叠不足 24 小时、未下双源结论。</div></th>
               </tr>
             </thead>
             <tbody>
@@ -309,7 +309,7 @@ onBeforeUnmount(() => {
                   @keydown.space="onRowKeydown($event, i.name)"
                 >
                   <td class="mono dimtx num">{{ i.hiRank ?? '—' }}</td>
-                  <td>
+                  <td class="a-cell">
                     <span
                       class="a-icw" aria-hidden="true"
                       :style="{ '--gd': gradeVar(i.grade) }" :title="`品级 ${i.grade}`"
@@ -331,10 +331,10 @@ onBeforeUnmount(() => {
                     <span v-if="i.rank == null" class="sig wait">数据不足</span>
                     <span v-else class="sig" :class="SIGNAL_META[i.signal].cls">{{ SIGNAL_META[i.signal].label }}</span>
                   </td>
-                  <td class="mono num" :class="{ profit: i.profitPerRound > 0 }">
+                  <td class="mono num c-profit" :class="{ profit: i.profitPerRound > 0 }">
                     {{ i.profitPerRound > 0 ? `+${fmt(i.profitPerRound)}（${pct(i.profitPct)}）` : '—' }}
                   </td>
-                  <td class="num">
+                  <td class="num c-rank">
                     <div class="rank-cell">
                       <span
                         class="rb-num"
@@ -353,7 +353,7 @@ onBeforeUnmount(() => {
                   </td>
                   <td class="mono dimtx num c-range">{{ fmt(i.weekLow) }} ~ {{ fmt(i.weekHigh) }}</td>
                   <td><Sparkline :curve="i.curve" :width="130" :height="30" :end-color="SIG_COLOR[i.signal] || 'var(--faint)'" /></td>
-                  <td class="num">
+                  <td class="num c-cross">
                     <span
                       class="cross" :class="{ anomaly: i.anomaly, nodata: i.crossDev == null }"
                       :title="i.anomaly
@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
                 <!-- 展开内容从 0 高度铺开（MOTION.md §3-C 表格展开行）：<Transition name="exp">
                      开合双向都动画（过渡类与 .exp-clip 三层结构见 motion.css）。本页特例：
                      展开内容装进 sticky 视口容器 .exp-hold（inner+pad 合体，不分层——分层会把
-                     中间层变成 sticky 的滚动箱、截断横滚贴边）：这个 td 跟随 .tbl 的 min-width:980，
+                     中间层变成 sticky 的滚动箱、截断横滚贴边）：这个 td 跟随 .tbl 的 min-width（桌面 980、≤680px 放开为五列自适应，见下方媒体块），
                      移动端 900px 图表、「收起」按钮、口径说明都会被排到横滚深处首屏
                      不可见；.exp-hold 按滚动视口宽（100cqw）渲染并左贴滚动视口，
                      三者恒在可视区（数据行仍可再点收起，属兜底而非正道） -->
@@ -392,7 +392,7 @@ onBeforeUnmount(() => {
               </template>
             </tbody>
           </table>
-          <!-- 空态提示放表外：表内 td 跟随 .tbl 的 min-width:980，文案会居中在横滚表格
+          <!-- 空态提示放表外：表内 td 跟随 .tbl 的 min-width（桌面 980、窄屏放开），文案会居中在横滚表格
                中央，移动端首屏只剩表头、按钮也点不到；改为表格兄弟 div，块级宽度取
                滚动容器内容宽，天然锚在可视区内（表头保留，宽屏观感与原行式空态一致）。
                淡入淡出对齐其余提示条（MOTION.md §3-F「所有 v-if 提示行统一淡入」，
@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
    浮层回退 UA 默认视口居中（仍可读可关），不影响居中兜底的 inset/margin 残留；
    不支持 Popover API 的浏览器该 div 恒 display:none，title 兜底说明仍在 */
 .th-q {
-  position: relative; /* 触屏伪元素外扩命中区的包含块 */
+  position: relative; /* 伪元素外扩命中区的包含块 */
   display: inline-flex; align-items: center; justify-content: center;
   width: 14px; height: 14px; margin-left: 5px; vertical-align: -2px;
   border: 1px solid var(--line); border-radius: 50%;
@@ -543,6 +543,14 @@ onBeforeUnmount(() => {
   font-family: var(--mono); font-size: 10px; line-height: 1;
   transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
+/* 触控垫层（全环境兜底）：支持 Popover 的浏览器 th 不渲染 title（绑 undefined），
+   这个 ? 是两列最晦涩口径的唯一说明入口，而视觉 14px 在桌面鼠标环境命中原为裸
+   14px（< 24px WCAG 2.5.8 下限）——此前外扩只写在下方 @media (hover: none) 里。
+   基础态先补足：absolute 伪元素以 padding box（12px，14 减两侧 1px 描边）定位，
+   inset 每侧 -6px 才外扩到真 24×24（-5px 只得 22×22，描边吃掉 1px）；触屏端由
+   下方同特异性、更靠后的声明覆盖 inset 至 44px。伪元素不占布局、无绘制，不改
+   表头紧凑密度；外扩圈只盖相邻 th 的非交互文字（表头无排序点击），无误触 */
+.th-q::after { content: ''; position: absolute; inset: -6px; }
 .th-q:hover,
 .th-q:active { color: var(--accent); border-color: var(--accent-dim); }
 .q-rank { anchor-name: --q-rank; }
@@ -644,6 +652,14 @@ onBeforeUnmount(() => {
 }
 .a-ic { width: 26px; height: 18px; object-fit: contain; } /* 加载淡入与占位底见 motion.css（imgReady） */
 .a-name { color: var(--tx-strong); white-space: nowrap; }
+/* 物品格不可断行：名称与徽章各自 nowrap、箭头是原子 inline，格内唯一的软换行点
+   在它们的空隙上——窄屏列宽被压到最长一行的 max-content 之下时，箭头被单独挤到
+   第二行成「孤行」，行高节奏被打断（390px 下 K437 一行复现）。整格 nowrap 抹掉
+   这些断点、格 min-content 即整行单行宽，auto 表格布局按规格不会把列压到格的
+   min-content 之下，孤行从构造上不可能；多出宽由 .tbl-scroll 横滚吸收（980px
+   底宽是横滚兜底、非本修复依赖），其余列仍在各自 min-width 之上、不添换行；
+   桌面本就无换行，不受影响 */
+.a-cell { white-space: nowrap; }
 .row-chev {
   display: inline-flex; align-items: center; color: var(--faint);
   margin-left: 6px;
@@ -767,8 +783,23 @@ td.profit { color: var(--ok); font-weight: 600; }
 }
 
 @media (max-width: 680px) {
-  .c-range { display: none; }
+  /* 窄屏首屏只保五列（# 物品 现价 信号 走势，验收口径「保留 现价+信号+走势」）：
+     9 列全保留时 390px 首屏被 # 物品占满，现价数字撞上渐隐槽被裁成「181」，
+     其余整列全在视口外，渐隐暗示又恰好压在最重要的数据上、读作渲染破损。
+     藏掉预赚/分位/区间/双源四个次要列（口径细节由展开行 exp-note 与页脚
+     src-note 承接），现价完整落进渐隐槽之前的净区，渐隐改咬在信号列边缘、
+     成为真正的「右侧还有列」暗示；min-width 同步放开——五列 max-content
+     ≈550 已自足，继续保 980 会把 400+px 空白摊进各列，现价又被推回渐隐槽 */
+  .c-range, .c-profit, .c-rank, .c-cross { display: none; }
   .chip-n { display: none; }
+  .tbl-scroll .tbl { min-width: 0; }
+  /* 名称截到 84px（约 6 个中文字、超出省略号）：不截的话最长名（K437…，物品格
+     ≈230px）会把现价列整体推出净区、数字重新被裁。inline-block 让 ellipsis 在
+     行内 span 上生效（baseline 不位移）；完整名仍在 DOM，读屏器读全文不受影响 */
+  .a-name {
+    display: inline-block; max-width: 84px;
+    overflow: hidden; text-overflow: ellipsis;
+  }
 }
 
 /* 本页新增/收紧的微交互过渡统一在 reduce 下关闭（live-dot 的在上面自带）；

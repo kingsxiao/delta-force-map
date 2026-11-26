@@ -628,6 +628,10 @@ form { margin-top: var(--sp-5); display: flex; flex-direction: column; }
 .ac-switch button {
   position: relative; /* 触屏命中垫层的定位锚（见 pointer:coarse 块） */
   border: 0; background: none; padding: 2px 2px;
+  /* 登录/注册的唯一切换入口，且触控垫层只覆盖粗指针：细指针下命中盒就是按钮
+     自身，13px 字 + 2px padding 只有 22px 高，低于 WCAG 2.5.8 的 24px 最小目标——
+     min 高宽双兜底（全局 border-box 下直接生效；宽度 56px 本就达标，缺口在高度） */
+  min-height: 24px; min-width: 24px;
   color: var(--accent); font-size: var(--fs-sm); font-weight: 600;
   cursor: pointer; border-radius: var(--radius-sm);
   transition: opacity var(--t-fast) var(--ease);

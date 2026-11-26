@@ -53,7 +53,10 @@ struct RadarView: View {
                             // 进出场淡入淡出由 List 层 .motion(animSwap, value: bannerMessage != nil) 驱动
                             FeedErrorBanner(message: bannerMessage)
                             // 市场态势行（§4.3-1）：本页唯一全局口径以语义胶囊组呈现（C2 StatusChip）；
-                            // 特大字号 / 窄屏折两行（AX 韧性 §7-6）
+                            // 特大字号 / 窄屏折两行、AX5 再落「每行至多 2 枚 ×3 行」底档（AX 韧性 §7-6）——
+                            // StatusChip fixedSize 不可压缩，兜底档一旦超宽会被整行内容撑爆并在
+                            // List 卡片边界硬裁（连带同 Section 的数据年龄行出血到卡缘外），故底档
+                            // 每行至多 2 枚（AX5 实测 ≈262pt < 行内容宽 ≈370pt，必定放得下）
                             if let s = app.radar.snapshot?.stats {
                                 ViewThatFits(in: .horizontal) {
                                     HStack(spacing: 6) {
@@ -73,6 +76,17 @@ struct RadarView: View {
                                             StatusChip(text: "异常 \(s.anomaly ?? 0)", tint: Theme.warn)
                                             StatusChip(text: "榜单 \(s.total) 项", tint: Theme.dim)
                                         }
+                                    }
+                                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                                        HStack(spacing: 6) {
+                                            StatusChip(text: "买入 \(s.buy)", tint: Theme.ok)
+                                            StatusChip(text: "卖出 \(s.sell)", tint: Theme.danger)
+                                        }
+                                        HStack(spacing: 6) {
+                                            StatusChip(text: "关注 \(s.watch)", tint: Theme.warn)
+                                            StatusChip(text: "异常 \(s.anomaly ?? 0)", tint: Theme.warn)
+                                        }
+                                        StatusChip(text: "榜单 \(s.total) 项", tint: Theme.dim)
                                     }
                                 }
                                 // 计数一组读完，不再逐枚滑动；combine 的拼读停顿不可控，补成句 label
@@ -302,6 +316,9 @@ struct RadarRow: View {
     /// 榜名列对齐宽随字阶缩放（minWidth 而非固定宽）；名次已迁 sub 档（§4.3-3），锚跟随 subheadline。
     /// 24（原 30）：两位零填充名次 sub 档实测 ~17pt，24 仍有余量——省下的 6pt 让给右列走势线档落位
     @ScaledMetric(relativeTo: .subheadline) private var rankMinWidth = 24
+    /// 字号档位：AX 特大字号（accessibility1-5）切专用竖排行布局（§7-6「AX5 下主数字不截断」）——
+    /// 单 HStack 行宽谈判在 AX5 下崩坏（名次残条 / 现价截断 / 分位偏差数值消失），需整行降级分支兜底
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 名次语言（§4.3-3）：零填充 01、仅前三 accent 其余 faint——与 TTK 名次列同符号同字号（sub）同规则，
     /// accent 从「整列装饰」收回「前三指针」，不再稀释唯一强调色（§1.2）。
@@ -324,7 +341,7 @@ struct RadarRow: View {
         return Theme.dim
     }
 
-    /// 迷你走势线（三档 ViewThatFits 共用）：一律信号色（双端口径对齐 web SIG_COLOR，
+    /// 迷你走势线（标准 / AX 两布局经 sparkFitted 定档共用）：一律信号色（双端口径对齐 web SIG_COLOR，
     /// MarketRadarView.vue:149——web 端走势线无异常特判，异常行信号已被服务端压制为观望/faint）。
     /// 「双源异常」的警示由 SignalChip 徽标与偏差值两处 warn 承担即可，走势线不再第三处同报
     /// （同信息不三报）；原先的异常警示金还会与「关注」行（watch 信号色=warn 金）走势线同色，
@@ -334,7 +351,23 @@ struct RadarRow: View {
     }
 
     var body: some View {
-        // spacing 8（原 10）：四条间隙共省 8pt——与名次列 30→24 一起，为右列「带走势线档」凑出落位余量
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                axLayout
+            } else {
+                standardLayout
+            }
+        }
+        .padding(.vertical, 2)
+        // 整行合并为单一朗读元素：名次 / 名称 / 分类 / 信号 / 现价 / 分位 / 双源偏差 一句话转述
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(a11yLabel)
+    }
+
+    /// 标准字号布局（单行 HStack，观感同历史）：名次 / 缩略图 / 名称+徽标 / 右列四段同行谈判，
+    /// 名称是首个让位成员（§7-3），压力先由徽标降档、再由右列缩放承担
+    private var standardLayout: some View {
+        // spacing 8（原 10）：四条间隙共省 8pt——与名次列 30→24 一起，为右列走势线槽位凑出落位余量
         HStack(spacing: Theme.Space.sm) {
             Mono(rankText, step: .sub, color: rankColor)
                 .frame(minWidth: rankMinWidth, alignment: .leading)
@@ -345,47 +378,97 @@ struct RadarRow: View {
                 // 压进右列——现状截图 01-03 行「分位」标签被压成省略号、两个数值双双截断即此成因
                 Text(item.name).font(Theme.font(.md, weight: .semibold)).foregroundStyle(Theme.txStrong).lineLimit(1)
                     .layoutPriority(1) // 名称行优先取宽：压力先由徽标降档 / 右列缩放承担，名称最后才截断
-                // 徽标行宽度不足时按「分类 → 等级」次序省略（信号徽标必须保留），绝不折行竖排
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        if let c = item.category { CategoryChip(text: c) }
-                        GradeBadge(grade: item.grade)
-                        SignalChip(signal: item.signal, anomaly: item.isAnomaly)
-                    }
-                    HStack(spacing: 6) {
-                        GradeBadge(grade: item.grade)
-                        SignalChip(signal: item.signal, anomaly: item.isAnomaly)
-                    }
-                    SignalChip(signal: item.signal, anomaly: item.isAnomaly)
-                }
+                badgesRow
             }
             Spacer(minLength: Theme.Space.xs)
-            // 右列 + 走势线三档 ViewThatFits（本行视觉修复）：原方案把走势线整枚垫在右列右侧，
-            // 「带线档」理想宽 ≈ 右列(110pt+,宽头是分位/偏差行) + 间距 + 线宽 ≥ 160pt；而名称行
-            // layoutPriority 取足理想宽后，实测留给本组的宽度只有 ~110-125pt（402pt 标准宽像素
-            // 测量：01 行名称止于 212.7pt、右列起于 238.3pt）——中间档永远放不进，10 行走势线整体
-            // 退场、行尾留大段空白带。改为走势线并入右列首行（现价行 ~64pt，远窄于分位/偏差行）：
-            // 带线档理想宽只比纯右列宽 ~2pt，标准宽下真正落位；56×26 全量档（§4.3-4 / C9 决议，
-            // 与行情行统一规格）留给 iPad / 横屏。行宽吃紧先退线再缩列（纯装饰、a11y 隐藏语义不变）
-            ViewThatFits(in: .horizontal) {
-                trailing(spark: sparkline.frame(width: 56, height: 26))
-                trailing(spark: sparkline.frame(width: 40, height: 20))
-                trailing()
-            }
+            // 右列 + 走势线一次定档（不再逐行赌剩余宽）：原三档 ViewThatFits 让每行在
+            // 56×26 / 40×20 / 无线三档里各自赌剩余宽——名称 layoutPriority(1) 取足理想宽后每行
+            // 只余 ~115-140pt，恰在两档理想宽（40 档 ≈108-113 / 56 档 ≈124-129pt）边缘随
+            // 名称 / 徽标行宽逐行抖 10-20pt，402pt 标准宽下 10 行仅 1 行落线、有/无线呈抽签感。
+            // 改为恒定槽位 56×26（§4.3-4 / C9 统一规格，与行情行 Sparkline 同规格）、同屏全部
+            // 行同规则；右列 minWidth 132（≈56×26 档理想宽 ~128 + 余量）保底让槽位恒在——
+            // 长名行由名称截断让位（§7-3 纪律不变），不再出现抽签式落位。
+            // 走势线纯装饰、a11y 隐藏语义不变
+            trailing(spark: sparkFitted)
+                .frame(minWidth: 132, alignment: .trailing)
         }
-        .padding(.vertical, 2)
-        // 整行合并为单一朗读元素：名次 / 名称 / 分类 / 信号 / 现价 / 分位 / 双源偏差 一句话转述
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(a11yLabel)
     }
 
-    /// 底档重载（走势线退场，仅右列）：裸调 trailing() 时泛型 Spark 无法从 nil 推断，收进无参重载
-    private func trailing() -> some View { trailing(spark: EmptyView?.none) }
+    /// AX 特大字号专用行布局（§7-6「AX5 下主数字不截断」验收口径）：标准布局是单 HStack 内全部
+    /// 成员一起谈判行宽，AX5 下不可收缩成员（名次 minWidth 槽随 ScaledMetric 反而加压、36 缩略图、
+    /// fixedSize 徽标、fixedSize 分位/偏差标签）保住宽度后，可截断成员（名称、minScale 数值）被压到
+    /// 残条 / 近零宽——实测名次「01」只剩左缘残条、现价截成「219,2…」、分位/偏差数值整体消失。
+    /// 竖排分行把「一次谈判」拆成「每行各自谈判」：首行名次+缩略图、次行名称独占整行、其后徽标
+    /// （复用 badgesRow 三档），现价 / 分位+数值 / 偏差+数值各自独占一整行左对齐——主角数字恒有
+    /// 全行宽、无对手成员。名称为什么也独占一行：与名次/缩略图同排时 AX 档 HStack 仍把可截断的
+    /// 名称压到残宽（V1 复审实测「精密护甲维修包」只剩「精密…」2 字、行右缘尚有整段空白），
+    /// 拆出后直取全行宽，特大字号下可读 ~8 字。
+    /// 两处对 §7 纪律的 AX 档豁免（仅本布局，标准布局不动，边界注记如下）：
+    /// ① 名次不设 minWidth 对齐槽——首行 leader 位天然对齐，槽宽随 ScaledMetric 在 AX5 下反而
+    ///   成为行宽压力源；
+    /// ② 分位 / 偏差 / 重叠微标签不挂 fixedSize——§7-3 单行纪律针对的是徽标族，这三个是行内微标签，
+    ///   独占整行后本无谈判压力；去掉后极端情形标签先截断，数值（主角数字）永不被挤
+    private var axLayout: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            HStack(spacing: Theme.Space.sm) {
+                Mono(rankText, step: .sub, color: rankColor)
+                ItemThumb(pic: item.pic, size: 36)
+            }
+            // 名称独占一整行：不再与名次/缩略图同排谈判（成因见上注释）；§7-3 让位纪律不变——
+            // 超长名仍截断让位，但可读宽从残宽 2 字提到全行宽 ~8 字
+            Text(item.name).font(Theme.font(.md, weight: .semibold)).foregroundStyle(Theme.txStrong).lineLimit(1)
+            badgesRow
+            HStack(spacing: Theme.Space.sm) {
+                Mono(Fmt.price(item.current), step: .lead, minScale: 0.75)
+                sparkFitted
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                Text("分位").font(Theme.font(.micro)).foregroundStyle(Theme.faint)
+                Mono(Fmt.rankPercent(item.rank), step: .sub, color: rankPctColor, minScale: 0.75)
+            }
+            if let dev = item.crossDev {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                    Text("偏差").font(Theme.font(.micro)).foregroundStyle(Theme.faint)
+                    Mono(Fmt.pct(dev).replacingOccurrences(of: "+", with: ""), step: .sub, color: item.isAnomaly ? Theme.warn : Theme.dim, minScale: 0.75)
+                }
+            } else if let overlap = item.crossOverlap {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                    Text("重叠").font(Theme.font(.micro)).foregroundStyle(Theme.faint)
+                    Mono("\(overlap)h", step: .sub, color: Theme.faint, minScale: 0.75)
+                }
+            }
+        }
+    }
+
+    /// 徽标行（标准 / AX 两布局共用同一三档 ViewThatFits，单一定义防两处口径漂移）：
+    /// 宽度不足时按「分类 → 等级」次序省略（信号徽标必须保留），绝不折行竖排
+    private var badgesRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                if let c = item.category { CategoryChip(text: c) }
+                GradeBadge(grade: item.grade)
+                SignalChip(signal: item.signal, anomaly: item.isAnomaly)
+            }
+            HStack(spacing: 6) {
+                GradeBadge(grade: item.grade)
+                SignalChip(signal: item.signal, anomaly: item.isAnomaly)
+            }
+            SignalChip(signal: item.signal, anomaly: item.isAnomaly)
+        }
+    }
+
+    /// 走势线槽（恒定 56×26，§4.3-4 / C9 统一规格——与行情行 Sparkline 同规格）：标准 / AX
+    /// 两布局共用同一定义，不再逐行赌剩余宽抖动。曾按 size class 分档 compact 40×20，
+    /// 与规范「统一 56×26」原文相抵（规范通篇无 40×20 档），回归统一规格
+    private var sparkFitted: some View {
+        sparkline.frame(width: 56, height: 26)
+    }
 
     /// 右列（§4.3-4 主数字立权）：雷达行主数字=现价升 lead 档、分位 / 偏差迁 sub；
     /// 单行 + 随宽缩一档兜底，不折行。
-    /// `spark` 挂在现价行尾的迷你走势线：并入右列首行而非垫在整列右侧——现价行(~64pt)远窄于
-    /// 分位/偏差行(~110pt)，带线档的理想宽只比纯右列宽出「线宽+间距」的一小截，三档才真正分得开
+    /// `spark` 挂在现价行尾的迷你走势线：并入右列首行而非垫在整列右侧——现价行远窄于
+    /// 分位/偏差行，带线只把右列理想宽推出一小截；配合调用方的 minWidth 保底（standardLayout），
+    /// 走势线槽位恒在（槽尺寸恒定 56×26，见 sparkFitted；原「无线」底档已随之删除）
     private func trailing<Spark: View>(spark: Spark?) -> some View {
         VStack(alignment: .trailing, spacing: Theme.Space.xs) {
             HStack(spacing: Theme.Space.sm) {
@@ -471,15 +554,32 @@ private struct RadarSkeletonRows: View {
 }
 
 /// 雷达骨架行：逐槽对齐 RadarRow——榜名槽（sub 档 + 同款 minWidth）/ ItemThumb 36 / 名称与
-/// 徽标两行 / 右列「现价 lead + 迷你走势线 56×26」首行 + 「分位/偏差 sub」次行（走势线并入
-/// 首行而非尾槽，取真实行三档 ViewThatFits 的首档形态）。待共享层把 SkeletonRow 行结构
-/// 参数化后收编（见 sharedRequests）。行底与行内边距不覆写——继承涨幅榜 Section 的
-/// Theme.card 与默认 insets，与真实行同壳
+/// 徽标两行 / 右列「现价 lead + 迷你走势线 56×26（C9 统一规格，同真实行 sparkFitted）」首行 +
+/// 「分位/偏差 sub」次行；AX 特大字号档整体切竖排（axRow），与 RadarRow 双布局分支同构。
+/// 待共享层把 SkeletonRow 行结构参数化后收编（见 sharedRequests）。行底与行内边距不覆写——
+/// 继承涨幅榜 Section 的 Theme.card 与默认 insets，与真实行同壳
 private struct RadarSkeletonRow: View {
     /// 榜名槽宽与 RadarRow.rankMinWidth 同步（ScaledMetric 随字阶缩放，防 AX 档槽位错位）
     @ScaledMetric(relativeTo: .subheadline) private var rankMinWidth = 24
+    /// 与 RadarRow 同源的字号档位：骨架「结构贴近真实布局」（MOTION.md §4 骨架纪律），AX 档
+    /// 随真实行同步切竖排，防骨架→内容落位错位
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                axRow
+            } else {
+                standardRow
+            }
+        }
+        .padding(.vertical, 2) // 与真实行同壳（RadarRow 行内垂直 padding 同值）
+        .listRowSeparator(.hidden) // 骨架纪律：低对比、安静（同共享 / Craft 骨架行）
+        .accessibilityHidden(true) // 纯装饰占位整行隐藏，加载语义由页面状态承担
+    }
+
+    /// 标准字号骨架行（历史单行结构）：槽位对齐 RadarRow.standardLayout
+    private var standardRow: some View {
         HStack(spacing: Theme.Space.sm) {
             SkeletonLine(width: 18, height: 12) // 榜名「01」（sub 档两位零填充）
                 .frame(minWidth: rankMinWidth, alignment: .leading) // 对齐 RadarRow 榜名槽位
@@ -492,13 +592,30 @@ private struct RadarSkeletonRow: View {
             VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                 HStack(spacing: Theme.Space.sm) {
                     SkeletonLine(width: 64, height: 16) // 现价（lead 档行高位）
-                    SkeletonBlock(width: 56, height: 26, radius: 4) // 迷你走势线槽（C9 统一规格）
+                    SkeletonBlock(width: 56, height: 26, radius: 4) // 迷你走势线槽（C9 统一规格，同 RadarRow.sparkFitted）
                 }
                 SkeletonLine(width: 110, height: 11) // 分位 / 偏差（sub 档）
             }
         }
-        .padding(.vertical, 2) // 与真实行同壳（RadarRow 行内垂直 padding 同值）
-        .listRowSeparator(.hidden) // 骨架纪律：低对比、安静（同共享 / Craft 骨架行）
-        .accessibilityHidden(true) // 纯装饰占位整行隐藏，加载语义由页面状态承担
+    }
+
+    /// AX 特大字号骨架行：与 RadarRow.axLayout 同构竖排——榜名+缩略图 / 名称（独占整行）/
+    /// 徽标 / 现价+走势线 / 分位 / 偏差 各自成行，AX 档首载骨架与落位后的真实行零错位；
+    /// 榜名槽同步真实行豁免、不设 minWidth（豁免边界见 RadarRow.axLayout 注释）
+    private var axRow: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            HStack(spacing: Theme.Space.sm) {
+                SkeletonLine(width: 18, height: 12) // 榜名「01」（sub 档两位零填充）
+                SkeletonBlock(width: 36, height: 36) // ItemThumb 36
+            }
+            SkeletonLine(width: 110, height: 14) // 物品名（md 档行高位，独占整行——同 RadarRow.axLayout）
+            SkeletonLine(width: 96, height: 10) // 分类 + 等级 + 信号徽标行（micro 档）
+            HStack(spacing: Theme.Space.sm) {
+                SkeletonLine(width: 64, height: 16) // 现价（lead 档行高位）
+                SkeletonBlock(width: 56, height: 26, radius: 4) // 迷你走势线槽（C9 统一规格，同 RadarRow.sparkFitted）
+            }
+            SkeletonLine(width: 64, height: 11) // 分位 + 数值（AX 档独立成行）
+            SkeletonLine(width: 64, height: 11) // 偏差 + 数值（AX 档独立成行）
+        }
     }
 }

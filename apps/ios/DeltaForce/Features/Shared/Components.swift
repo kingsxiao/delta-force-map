@@ -198,17 +198,30 @@ struct FilterMenu<ID: Hashable>: View {
 }
 
 /// FilterMenu 的触发器 chip（同族观感：胶囊 / card2 底 / 1px 描边，字阶随 Dynamic Type）。
-/// C8：ViewThatFits 降级——正常 caption+value 单行；特大字号 / 窄屏放不下时 value 允许折 2 行，
-/// 不再把关键值压成「护甲 …」截断（AX 韧性，DESIGN.md §7-6）
+/// C8 降级双通道：常规字号走 ViewThatFits——caption+value 单行，放不下时 value 折 2 行，
+/// 不再把关键值压成「护甲 …」截断；AX 特大字号（AX1-AX5）直接渲染纵向变体（stackedContent），
+/// 绕过 ViewThatFits——它以 ideal 尺寸量测候选，两个横排变体在 AX5 下都报放不下时只会
+/// 回退最后一案，caption（fixedSize 恒占理想宽）与 chevron 恒占位、唯一可压缩的 value 仍被
+/// 挤成几 pt 宽的竖排残迹（§7-6「chip 不压成竖排」的失效形态）；AX 档是离散环境值，
+/// 分流零误判（RadarView 行布局同款范式）。
+/// 触发器命中区垫足 ≥44pt（§7-8）：零布局占位垫层，见 body 内垫层注释
 private struct FilterChipLabel: View {
     let caption: String
     let value: String
     let active: Bool
+    /// 字号档位：AX 特大字号切纵向变体（理由见头注释）
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            content(valueLineLimit: 1)
-            content(valueLineLimit: 2)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                stackedContent
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    content(valueLineLimit: 1)
+                    content(valueLineLimit: 2)
+                }
+            }
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 8)
@@ -220,7 +233,46 @@ private struct FilterChipLabel: View {
         // 选中档）；RM 门内建于 .motion
         .background(Capsule().fill(active ? Theme.accentBg : Theme.card2))
         .overlay(Capsule().strokeBorder(active ? Theme.accentDim : Theme.line, lineWidth: 1))
+        // 触控垫层（DESIGN.md §7-8 ≥44pt）：chip 视觉高 ≈32pt（v8 内边距 + sm 字阶行高；制造台
+        // placeChip 同配方自证 ~34pt），全站七枚 FilterMenu（雷达 1 / TTK 4 / 制造 2）的命中区
+        // 全由本组件决定——此处垫足一次，DESIGN.md §7-8「FilterMenu chip 达标」即为真。
+        // 走「正 padding 垫命中形状 → contentShape → 负 padding 收回布局占位」零占位手法
+        // （SettingsView「前往设置」/ AccountView 密码显隐同款先例）：行高与横向排布逐像素不变，
+        // 只向上下各扩 6pt 命中。不用 placeChip 的 frame(minHeight: 44) 变体——那会把三页 chip 行
+        // 一并撑高 ~12pt，TTK 筛选行（以「榜单首行上移到折叠线内」为约束）与雷达头部 ViewThatFits
+        // 属行高敏感位，共享默认实现的变化不得携带可见形变
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .padding(.vertical, -6)
         .motion(Theme.animFast, value: active)
+    }
+
+    /// AX 特大字号纵向变体（C8 降级的兜底通道）：caption + chevron 一行、value 独占整行
+    /// 自由折行——value 不再参与横向争宽，半行宽约束下也完整可读。胶囊随内容自然变高，
+    /// 是 AX 档的预期形变（竖排残迹 → 两行可读布局）；命中区垫层 / 激活三态随外层修饰符
+    /// 链对本变体同样生效
+    private var stackedContent: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            HStack(spacing: 7) {
+                Text(caption)
+                    .font(Theme.font(.micro, weight: .medium))
+                    .foregroundStyle(active ? Theme.accent : Theme.faint)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false) // caption 恒单行，与横排变体同纪律
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(Theme.font(.micro, weight: .semibold)) // SF Symbol 走默认 design（§6.1-3）
+                    .foregroundStyle(active ? Theme.accent : Theme.faint)
+            }
+            Text(value)
+                .font(Theme.font(.sm, weight: .semibold))
+                .foregroundStyle(Theme.txStrong)
+                .multilineTextAlignment(.leading) // 与横排变体同款对齐；行数不设限，折行压力在纵向天然消解
+        }
+        // 垂直内衬（视觉复验：AX5 大字号下中文撇捺的笔画 overshoot 会超出 Text 布局边界，
+        // 「步枪」的「枪」左下撇压过胶囊底描边）：垫 xs 给描边让出安全距。仅 AX 档分支生效、
+        // 常规字号观感不变，胶囊随内容自然变高属 AX 档预期形变（见头注释）
+        .padding(.vertical, Theme.Space.xs)
     }
 
     private func content(valueLineLimit: Int) -> some View {

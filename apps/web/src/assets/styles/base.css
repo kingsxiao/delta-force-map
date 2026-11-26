@@ -76,7 +76,7 @@
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro SC", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
 
-  /* ---- 字号阶梯（单调递增；display 为数据大数、3xl 为页面标题上限） ---- */
+  /* ---- 字号阶梯（单调递增；display 为数据展示大数、hero 为页面主数据大数、3xl 为页面标题上限） ---- */
   --fs-micro: 10px;  /* 唯一用途：字段名标签/表头/编号/单位等白名单标签类，不承载实义数据 */
   --fs-2xs: 11px;    /* kicker / mono 小标签 / 表头 */
   --fs-xs: 12px;     /* 辅助说明 / chips / 最小实义数据字号（下限） */
@@ -87,6 +87,7 @@
   --fs-2xl: 26px;    /* 页面标题下限 */
   --fs-display: 30px;/* 数据展示大数（champ TTK 等） */
   --fs-3xl: 40px;    /* 页面标题上限（hero 锚点） */
+  --fs-hero: 44px;   /* 页面主数据大数（指数点位/账户权益等页首数据） */
 
   /* ---- 行高（两档） ---- */
   --lh-tight: 1.3;

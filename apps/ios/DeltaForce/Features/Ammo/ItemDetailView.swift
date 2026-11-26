@@ -160,11 +160,15 @@ struct ItemDetailView: View {
     // MARK: - 头部
 
     /// 头部（§4.2-2）：徽标行 ViewThatFits 降级（宽不足先省「涨幅榜」chip 再省分类 chip）；
-    /// 现价迁 hero 档 + minScale 0.75（页面唯一主角数字，不得截断），下挂数据年龄角标（§4.2-3）
+    /// 现价迁 hero 档 + minScale 0.75（页面唯一主角数字，不得截断），下挂数据年龄角标（§4.2-3）。
+    /// 信号 chip + 提示独占第二行全宽：原先嵌在中列（缩略图与刚性右列之间，中列 ~132pt 里
+    /// 扣掉 SignalChip 后提示仅 ~84pt），18-30 字的 hint（数据源 Core Models，长度不受 UI 控制）
+    /// 被压成每行 ~6 字的 5 行窄条、头部卡片高度膨胀近一倍；抽到行 1 之下独占卡宽后最长提示
+    /// 只折 2 行。刻意不加 lineLimit：hint 属数据文案，AX 特大字号下宁可多折一行也不截丢
     private func header(_ it: MarketItem) -> some View {
-        HStack(spacing: Theme.Space.md) {
-            ItemThumb(pic: it.pic, size: 56)
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            HStack(spacing: Theme.Space.md) {
+                ItemThumb(pic: it.pic, size: 56)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
                         GradeBadge(grade: it.grade)
@@ -181,20 +185,20 @@ struct ItemDetailView: View {
                         GradeBadge(grade: it.grade)
                     }
                 }
-                HStack(spacing: Theme.Space.sm) {
-                    SignalChip(signal: it.signal, anomaly: it.isAnomaly)
-                    Text(it.isAnomaly ? "双源口径分歧，信号压制为观望" : it.signal.hint)
-                        .font(Theme.font(.xs)).foregroundStyle(Theme.dim)
+                Spacer()
+                VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+                    Text("现价").font(Theme.font(.micro)).foregroundStyle(Theme.faint)
+                    // 现价数字滚动（§4.2-6 / MOTION.md §3-E 单点关键数字）：收编到共享 .numericChange
+                    // （= contentTransition(.numericText()) + animMed，RM 门内建 .identity + 无动画，行为不变）
+                    Mono(Fmt.price(it.current), step: .hero, minScale: 0.75)
+                        .numericChange(value: it.current)
+                    ageBadge
                 }
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: Theme.Space.xs) {
-                Text("现价").font(Theme.font(.micro)).foregroundStyle(Theme.faint)
-                // 现价数字滚动（§4.2-6 / MOTION.md §3-E 单点关键数字）：收编到共享 .numericChange
-                // （= contentTransition(.numericText()) + animMed，RM 门内建 .identity + 无动画，行为不变）
-                Mono(Fmt.price(it.current), step: .hero, minScale: 0.75)
-                    .numericChange(value: it.current)
-                ageBadge
+            HStack(spacing: Theme.Space.sm) {
+                SignalChip(signal: it.signal, anomaly: it.isAnomaly)
+                Text(it.isAnomaly ? "双源口径分歧，信号压制为观望" : it.signal.hint)
+                    .font(Theme.font(.xs)).foregroundStyle(Theme.dim)
             }
         }
         .card()
@@ -280,6 +284,14 @@ struct ItemDetailView: View {
             .accessibilityElement(children: .combine) // 眉题 + 图例合并一次读完
             PriceChart(item: it)
         }
+        // 图表填充越界裁剪：Swift Charts 的 AreaMark 渐变会画出 Chart frame 下缘之外——
+        // base/after 两轮截图逐像素同现：accent ~19% 的青色填充盖过卡片 12pt 底衬、溢到卡间距
+        // 直抵下一卡顶边（x=600 实测 (19,50,49) vs 页面底色 (13,16,19)，左右 x=100/1150 干净 =
+        // 绘图区内容越界而非描边阴影），形成横贯间隙的青带。内容级 .clipped() 让填充止于内容
+        // 边界（卡底衬上 12pt 处；内衬 12pt 恰使同心内圆角 = 12−12 = 0，方角裁剪即几何正确），
+        // 底衬与描边恢复干净底色。Chart 本体在共享层（PriceChart.swift 归共享层 owner），
+        // 宿主侧裁剪是行情 owner 边界内的修法；裁剪不参与布局，卡高与行高零变化
+        .clipped()
         .card()
     }
 

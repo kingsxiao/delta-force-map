@@ -35,15 +35,29 @@ const hasFlag = (name) => argv.includes(name);
 const WANT_PNG = hasFlag('--png');
 
 /* ---------- 路由就绪判定（口径与 server/smoke.mjs 对齐：离开 loading 到任一终态） ---------- */
+// 顶栏现为 10 个 .tab（SiteHeader.vue tabs 9 项 + 账号入口同用 .tab 类；⌘K 入口刻意不算）。
+// 旧判定写死 === 5，页面早已不满足，每张截图都白等 24s（waitReady 80×300ms）超时。
 const READY = {
-  '/ammo': `document.querySelectorAll('.site-topbar .tab').length === 5 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .block').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
-  '/radar': `document.querySelectorAll('.site-topbar .tab').length === 5 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .ctl-bar').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
-  '/craft': `document.querySelectorAll('.site-topbar .tab').length === 5 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .hero').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
-  '/ttk': `document.querySelectorAll('.site-topbar .tab').length === 5 && document.querySelectorAll('.ttk-page').length === 1 && document.querySelectorAll('.rk-row').length >= 1`,
-  '/account': `document.querySelectorAll('.site-topbar .tab').length === 5 && !!document.querySelector('.compact-head h1') && (document.querySelectorAll('.auth-stage').length >= 1 || document.querySelectorAll('.auth-card').length >= 1)`,
+  '/ammo': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .block').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+  '/radar': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .ctl-bar').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+  '/craft': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .hero').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+  '/ttk': `document.querySelectorAll('.site-topbar .tab').length === 10 && document.querySelectorAll('.ttk-page').length === 1 && document.querySelectorAll('.rk-row').length >= 1`,
+  '/account': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.compact-head h1') && (document.querySelectorAll('.auth-stage').length >= 1 || document.querySelectorAll('.auth-card').length >= 1)`,
+  // 与 smoke.mjs ROUTES 同步补齐的页面（就绪口径同 smoke：数据块或 state-card 到任一终态）
+  '/secrets': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .sec-grid').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+  '/index': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .mk-card').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+  '/trade': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .tbl tbody tr').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+  '/loadout': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .tbl tbody tr').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+  '/paper': `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page .compact-head h1') && (document.querySelectorAll('.page .acc-equity').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
 };
-const readyFor = (route) => READY[route] ||
-  `document.querySelectorAll('.site-topbar .tab').length === 5 && document.body.innerText.length > 50`;
+const readyFor = (route) => {
+  // 弹种详情页路由形如 /ammo/item/<弹名>（弹名可为中文、不定长）：按前缀匹配，
+  // 就绪标志 = 详情页骨架 .wrap.page.dt 里出现 .dt-title（AmmoDetailView.vue）
+  if (route.startsWith('/ammo/item/'))
+    return `document.querySelectorAll('.site-topbar .tab').length === 10 && !!document.querySelector('.wrap.page.dt .dt-title')`;
+  return READY[route] ||
+    `document.querySelectorAll('.site-topbar .tab').length === 10 && document.body.innerText.length > 50`;
+};
 
 /* ---------- 视口与基线场景 ---------- */
 const DESKTOP = { w: 1440, h: 900, dsf: 1, mobile: false };
@@ -70,7 +84,7 @@ const PRESETS = {
     { name: 'ttk-desktop-row-open', route: '/ttk', ...DESKTOP, steps: [{ click: '.rk-row' }, { wait: 600 }] },
     { name: 'ttk-mobile', route: '/ttk', ...MOBILE },
   ],
-  // account 第三张「已登录」面板态：现场注册一次性测试号（wfvis-*，跑完由工作流清理）注入 localStorage
+  // account 第三张「已登录」面板态：现场注册一次性测试号（wfvis_*，跑完由工作流清理）注入 localStorage
   account: [
     { name: 'account-desktop-loggedout', route: '/account', ...DESKTOP },
     { name: 'account-mobile-loggedout', route: '/account', ...MOBILE },
@@ -154,7 +168,10 @@ try {
 
   // 注册一次性测试账号（仅 account 已登录态用；失败只降级，不致命）
   async function registerTestSession() {
-    const u = 'wfvis-' + Date.now().toString(36);
+    // 用户名规则（server/auth/store.mjs USERNAME_RE = /^[\p{L}\p{N}_]{2,16}$/u）不允许连字符，
+    // 旧的 'wfvis-<ts>' 恒被 400 拒掉，「已登录态」截图因此一直被静默跳过；改用下划线。
+    // 长度：'wfvis_'(6) + Date.now() 的 36 进制（现 8 字符）= 14，含余量地在 16 上限内。
+    const u = 'wfvis_' + Date.now().toString(36);
     try {
       const r = await fetch(`${BASE}/api/auth/register`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
@@ -234,8 +251,9 @@ try {
     if (nav.errorText) throw new Error(`${shot.name} 导航失败: ${nav.errorText}`);
     const ready = await waitReady(S, readyFor(shot.route));
     await sleep(1500); // 动画/懒加载收尾
-    if (needsReload) { // 登录态：reload 后重新等就绪
-      await S('Page.navigate', { url });
+    if (needsReload) { // 登录态：写入 localStorage 后同 URL 的 Page.navigate 只是同文档跳转、
+      // 页面不重载，应用读不到新会话——必须显式 Page.reload，再重新等一次就绪
+      await S('Page.reload');
       await waitReady(S, readyFor(shot.route));
       await sleep(1500);
     }

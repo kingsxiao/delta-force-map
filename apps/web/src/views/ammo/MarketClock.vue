@@ -113,12 +113,18 @@ const bandLabel = computed(() => {
       </p>
     </div>
 
-    <!-- 24 格水位色带：绿=相对低位（买侧）、红=相对高位（卖侧），▼ 指针标数据时刻 -->
-    <div class="mc-band" role="img" :aria-label="bandLabel">
-      <div
+    <!-- 24 格水位色带：绿=相对低位（买侧）、红=相对高位（卖侧），▼ 指针标数据时刻。
+         role=group 而非 img：img 的子树按 presentational 处理、整体剔出无障碍树，
+         逐小时查值读屏拿不到；格子用原生 button——自带 Tab 焦点与 Enter/Space
+         触发，键盘用户同样能「点击查值」（读数见下方 role=status 行） -->
+    <div class="mc-band" role="group" :aria-label="bandLabel">
+      <button
         v-for="cell in cells" :key="cell.hour"
+        type="button"
         class="mc-cell" :class="{ now: cell.now, pick: pickedHour === cell.hour }"
         :title="`${pad2(cell.hour)}:00 · 相对水位${cell.pos == null ? '无样本' : ` ${(cell.pos * 100).toFixed(0)}%`}${cell.now ? ' · 数据时刻' : ''}`"
+        :aria-label="`${pad2(cell.hour)}:00 · 相对水位${cell.pos == null ? '无样本' : ` ${(cell.pos * 100).toFixed(0)}%`}${cell.now ? ' · 数据时刻' : ''}`"
+        :aria-pressed="pickedHour === cell.hour"
         @click="pickedHour = pickedHour === cell.hour ? null : cell.hour"
       >
         <i class="mc-mark" aria-hidden="true">▼</i>
@@ -126,7 +132,7 @@ const bandLabel = computed(() => {
           <i v-if="cell.heightPct != null" class="mc-bar" :class="cell.tone" :style="{ height: `${cell.heightPct}%` }"></i>
         </span>
         <span class="mc-h">{{ [0, 6, 12, 18].includes(cell.hour) ? pad2(cell.hour) : '' }}</span>
-      </div>
+      </button>
     </div>
 
     <!-- 点击查值读数行（固定位置，不跟指针）：所选小时的精确读数；role=status 播报 -->
@@ -169,7 +175,14 @@ const bandLabel = computed(() => {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 6px 10px 8px;
 }
-.mc-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; cursor: pointer; }
+/* 格子是原生 button（键盘可达）：复位回 div 观感，视觉几何不变 */
+.mc-cell {
+  appearance: none; background: none; border: 0; padding: 0; margin: 0;
+  font: inherit; color: inherit;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; cursor: pointer;
+}
+/* 键盘焦点描边落在格子内缘，与 .pick / .now 的轨道描边同一视觉语言 */
+.mc-cell:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* 点击查值：选中格轨道点亮（与 .now 的 accent-dim 描边区分——实线全亮） */
 .mc-cell.pick .mc-track { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* 指针槽（固定高度，仅数据时刻那格点亮，避免色带跳动） */

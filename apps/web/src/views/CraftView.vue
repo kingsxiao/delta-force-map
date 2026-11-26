@@ -7,7 +7,7 @@
    刷新：同源 SSE（craft 事件按版本前进静默重拉）+ 分档轮询兜底（off 30min /
    on 5min / 其余 60s）——整条快照数据链在 ../composables/useSnapshotFeed.js
    （与子弹 / 雷达页共用）；数据节奏 = 服务端特勤处循环（默认 10 分钟）。 */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { formatVersionLabel, staleness, fmtAge, picThumb } from '@shared/js/marketMeta.js'
 import SkeletonView from '../components/SkeletonView.vue'
 import { imgReady, hideImg } from '../composables/imgReady'
@@ -157,6 +157,30 @@ const maxHourly = computed(() =>
   filtered.value.reduce((mx, i) => Math.max(mx, Math.abs(i.profitPerHour || 0)), 1),
 )
 
+/* ---------- 榜单横滑渐隐线索（与 AmmoMarketView 同一套 syncTblFade 语汇）：仅容器真溢出
+   （can-scroll）且未滑到底（!at-end）时亮右缘渐隐——窄屏榜单恒溢出，净利润/时利整列藏在
+   屏外，没有这层线索用户不知道右侧还有列。filtered 变化（筛选/排序/静默刷新都产生新数组）
+   与窗口缩放（列随断点增减）各挂一次重算；ready 根在四态互切 mode="out-in" 下于旧态离场
+   结束后才插入 DOM，onMounted 时刻还找不到表节点，首次进场合子在 Transition @enter 补跑
+   （均幂等）。CSS 端 mask 必须挂滚动容器自身：绝对定位 ::after 属于滚动内容，横滑后会漂进
+   表格中部（AmmoMarketView 踩过并记录在案的坑） */
+const tblRef = ref(null)
+const tblCanScroll = ref(false)
+const tblAtEnd = ref(false)
+function syncTblFade() {
+  const el = tblRef.value
+  if (!el) return
+  /* 空态行只剩「清除全部筛选」按钮：没有可横滑的内容，渐隐只会罩淡它（同 AmmoMarketView 守卫） */
+  const noRows = !filtered.value.length
+  tblCanScroll.value = !noRows && el.scrollWidth > el.clientWidth + 2
+  tblAtEnd.value = el.scrollLeft + el.clientWidth >= el.scrollWidth - 2
+}
+watch(filtered, () => nextTick(syncTblFade))
+function onStateRootEnter() {
+  if (loadState.value !== 'ready') return
+  syncTblFade()
+}
+
 /* ---------- 最佳（口径：完整价 + 时利最大；hero 跟随制造台筛选） ---------- */
 function bestOf(list) {
   return list
@@ -190,9 +214,12 @@ onMounted(() => {
   prevTitle = document.title
   document.title = '三角洲行动 · 特勤处制造利润'
   document.addEventListener('keydown', onGlobalKeydown)
+  /* 榜单列随断点增减，窗口跨 1000/680px 时溢出量会变，渐隐线索跟着重算（卸载要摘，HMR/路由回切不泄漏） */
+  window.addEventListener('resize', syncTblFade)
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('resize', syncTblFade)
   document.title = prevTitle
 })
 </script>
@@ -216,7 +243,7 @@ onBeforeUnmount(() => {
     <!-- 四态互切（MOTION.md §4.1）：loading 骨架（最佳卡 + 榜单双段，首帧同步渲染）→ ready 内容
          淡入 + 6px 上移；空 / 错态 .state-card 类名保留（server/smoke.mjs 依赖）。各态单根 div 以
          loadState 为 key，mode=out-in 先淡出旧态再淡入新态；静默刷新不回骨架（loadState 停在 ready） -->
-    <Transition name="swap" mode="out-in">
+    <Transition name="swap" mode="out-in" @enter="onStateRootEnter">
       <div v-if="loadState === 'loading'" key="loading" class="state-root sk-hold">
         <SkeletonView variant="hero" />
         <SkeletonView variant="table" :rows="8" aria-hidden="true" />
@@ -364,16 +391,20 @@ onBeforeUnmount(() => {
           <p v-if="refreshTip" class="refresh-tip warn" role="status">{{ refreshTip }}</p>
         </Transition>
 
-        <!-- 利润榜单 -->
-        <div class="tbl-scroll">
+        <!-- 利润榜单（can-scroll/at-end 驱动右缘渐隐滑动线索；横滑时重算到底态） -->
+        <div
+          ref="tblRef" class="tbl-scroll"
+          :class="{ 'can-scroll': tblCanScroll, 'at-end': tblAtEnd }"
+          @scroll="syncTblFade"
+        >
           <table class="tbl">
             <thead>
               <tr>
                 <th class="num">#</th>
                 <th>产物</th>
                 <th class="c-place">制造台</th>
-                <th class="num">耗时</th>
-                <th class="num">材料成本</th>
+                <th class="num c-time">耗时</th>
+                <th class="num c-cost">材料成本</th>
                 <th class="num">净利润</th>
                 <th class="num">时利 / 小时</th>
                 <th class="num c-today" title="今日按现价估算的最高利润（乐观参照，非承诺）">今日最高</th>
@@ -390,7 +421,7 @@ onBeforeUnmount(() => {
                   @keydown.space="onRowKeydown($event, i.id)"
                 >
                   <td class="mono dimtx num">{{ idx + 1 }}</td>
-                  <td>
+                  <td class="a-cell">
                     <span
                       class="a-icw" aria-hidden="true"
                       :style="{ '--gd': gradeVar(i.output.grade) }" :title="`品级 ${i.output.grade}`"
@@ -402,18 +433,20 @@ onBeforeUnmount(() => {
                         @load="imgReady" @error="hideImg"
                       >
                     </span>
-                    <span class="a-name">{{ i.output.name }}</span>
-                    <span v-if="i.output.count > 1" class="a-count">×{{ i.output.count }}</span>
-                    <span v-if="i.missingPriceCount > 0" class="miss-tag" :title="`${i.missingPriceCount} 项材料或产出缺价，利润无法估算`">价格缺失</span>
-                    <i class="row-chev" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6 L8 10.5 L12.5 6"/></svg></i>
+                    <span class="a-body">
+                      <span class="a-name">{{ i.output.name }}</span>
+                      <span v-if="i.output.count > 1" class="a-count">×{{ i.output.count }}</span>
+                      <span v-if="i.missingPriceCount > 0" class="miss-tag" :title="`${i.missingPriceCount} 项材料或产出缺价，利润无法估算`">价格缺失</span>
+                      <i class="row-chev" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6 L8 10.5 L12.5 6"/></svg></i>
+                    </span>
                   </td>
                   <td class="c-place"><span class="place-tag">{{ placeLabel(i.place) }}<span v-if="i.requiredLevel != null" class="place-lv"> Lv.{{ i.requiredLevel }}</span></span></td>
                   <!-- 耗时缺失（多伴随缺价）同 .na 口径降级：与右侧三列「—」同款 faint + 常规字重，
                        「无数据」不能与真实耗时的 --dim 次级数据同色同重 -->
-                  <td class="mono dimtx num" :class="{ na: !i.periodLabel }">{{ i.periodLabel || '—' }}</td>
+                  <td class="mono dimtx num c-time" :class="{ na: !i.periodLabel }">{{ i.periodLabel || '—' }}</td>
                   <!-- 缺价占位「—」挂 .na（--faint + 常规字重）：与真实数据（--dim 次级 / 语义色 600）拉开一档，
                        18/230 缺价行排在队尾，四列「—」若与数字同色同重会读成一片假数据 -->
-                  <td class="mono dimtx num" :class="{ na: i.missingPriceCount > 0 }">{{ i.missingPriceCount ? '—' : fmt(i.cost) }}</td>
+                  <td class="mono dimtx num c-cost" :class="{ na: i.missingPriceCount > 0 }">{{ i.missingPriceCount ? '—' : fmt(i.cost) }}</td>
                   <td class="mono num profit-cell" :class="{ pos: i.profit > 0, neg: i.profit < 0, na: i.missingPriceCount > 0 }">{{ i.missingPriceCount ? '—' : fmtSigned(i.profit) }}</td>
                   <td class="num">
                     <div class="hourly-cell">
@@ -741,6 +774,13 @@ onBeforeUnmount(() => {
   border-radius: var(--radius);
 }
 .tbl-scroll .tbl { min-width: 960px; }
+/* 右缘渐隐滑动线索：仅容器真溢出且未滑到底时出现（桌面全显永不显示，线索不撒谎）。
+   mask 挂滚动容器自身——相对可视右缘定位、不随内容横滑；绝对定位 ::after 属于滚动
+   内容会漂进表格中部（AmmoMarketView 同款结论），JS 端 syncTblFade 供两个状态类 */
+.tbl-scroll.can-scroll:not(.at-end) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
 .row { cursor: pointer; }
 .row.odd { background: transparent; }
 .row.even { background: var(--zebra); }
@@ -769,6 +809,14 @@ onBeforeUnmount(() => {
   background: var(--deep);
   background: color-mix(in srgb, var(--gd, var(--faint)) 15%, var(--deep));
 }
+/* 产物单元格折行对齐：窄屏列收紧后长名行装不下「×n / 箭头」，折行片段会落回图标
+   列下方读作错位内容。图标改浮动 + 名称/×n/箭头包进 .a-body（flow-root BFC）整体
+   避让浮标——BFC 盒不与浮动框重叠，所有行都从名称列左缘（图标 30 + 间距 8）起排；
+   浮动盒 out-of-flow 不计入 td 的内在宽度，min/max-content 与图标内联时逐字节相同，
+   首屏列位零位移。勿改回 padding-left + 负 text-indent：实测 Blink 把新增 padding
+   全额计入 min-content，产物列增宽 ~30px，净利润尾数被推出 390px 视口（二轮验收 V1） */
+.a-cell .a-icw { float: left; }
+.a-body { display: flow-root; }
 /* ---------- 图片占位 ---------- */
 /* 容器占位底与 .a-ic 淡入已提升 motion.css（三页共享，含 RM 兜底）；本页只留几何尺寸 */
 .a-ic { width: 26px; height: 18px; object-fit: contain; }
@@ -872,9 +920,24 @@ td .hourly-num { font-size: var(--fs-md); }
 
 .src-note { color: var(--faint); font-size: var(--fs-xs); margin-top: var(--sp-4); line-height: 1.8; }
 
-@media (max-width: 1000px) { .c-today { display: none; } }
+@media (max-width: 1000px) {
+  .c-today { display: none; }
+  /* 收起按钮回归文档流：min-width 960 的榜单在 <~1016px 视口必横滚，absolute right:10
+     锚在面板右上角 = 初始恒在屏外，触屏只能靠再点同一行收起（找不到可见出口）。断点取
+     本页已有的 1000px 而非表宽 960px——960~1006px 区间按钮同样越界，且与 .c-today 同断点。
+     用 relative 落回 .exp-pad 文档流头部（材料清单上方）而非 static：coarse 指针的
+     ::after 触控垫层（inset 负值）仍以按钮自身为定位锚，不会飞到面板角上 */
+  .exp-close { position: relative; top: auto; right: auto; margin-bottom: 8px; }
+}
 @media (max-width: 680px) {
   .c-place { display: none; }
+  /* 窄屏列裁剪（同 .c-place/.c-today 断点语汇）：只保 # / 产物 / 净利润 / 时利——后两者是
+     决策列（榜单默认按此排序），耗时与材料成本属低优先参照（材料成本在展开面板公式里仍可见）。
+     min-width 地板一并撤掉（归 0）：auto 表局会把 min-width 摊给 max-content 最大的产物列
+     （实测 600px 地板把净利润又推回 x≈400 屏外），撤掉后各列停在 min-content，净利润落进
+     360-430px 首屏，时利列露头由右缘渐隐指引横滑可达 */
+  .c-time, .c-cost { display: none; }
+  .tbl-scroll .tbl { min-width: 0; }
   .chip-n { display: none; }
   .hero-figure { margin-left: 0; text-align: left; width: 100%; }
   .hero-num-v.swap-leave-active { right: auto; left: 0; } /* 跟随 hero-figure 左对齐 */

@@ -14,7 +14,7 @@
         8.5毫米鹿弹↔8.5mm 鹿弹、12 Gauge独头↔独头）→ 登记为 pair；
      2) 一对多歧义（紫/蓝/金.300BLK ↔ TTK 6 条 .300 BLK 弹，颜色档
         与型号无法确定对应）与国服命名无同型条目（DBP10、PD12双头弹、
-        HT/HT+、LS、ST 系、.45 ACP Super）→ 不登记，行情页穿透列显「—」；
+        HT/HT+、LS、.45 ACP Super）→ 不登记，行情页穿透列显「—」；
      3) TTK 无该口径（3 条箭矢，TTK 未收录弓弩）→ 不登记，同显「—」。
    实测行情名「.45 ACP Super​」尾部含零宽字符 U+200B——归一化函数必须
    显式剥离零宽字符（ZERO_WIDTH），两侧比对才不漏。
@@ -39,7 +39,7 @@ export function normalizeAmmoName(s) {
 }
 
 /**
- * 可映射条目（54 / 67 行情弹）。cal = calibers.js 口径键；ammo = TTK 弹药名；
+ * 可映射条目（55 / 67 行情弹）。cal = calibers.js 口径键；ammo = TTK 弹药名；
  * market = 行情弹名（market.json items[].name 的唯一键）。
  * 顺序按 calibers.js 口径组序排列，便于人工对账。
  */
@@ -69,10 +69,12 @@ export const AMMO_MARKET_PAIRS = [
   { cal: '545', ammo: 'PS', market: '5.45x39mm PS' },
   { cal: '545', ammo: 'BT', market: '5.45x39mm BT' },
   { cal: '545', ammo: 'BS', market: '5.45x39mm BS' },
+  { cal: '545', ammo: 'SPALL', market: '5.45x39mm SPALL' }, // S12 赛季弹，行情同名
   // 5.56×45mm
   { cal: '556', ammo: 'M855', market: '5.56x45mm M855' },
   { cal: '556', ammo: 'M855A1', market: '5.56x45mm M855A1' },
   { cal: '556', ammo: 'M995', market: '5.56x45mm M995' },
+  { cal: '556', ammo: 'CINDER', market: '5.56x45mm CINDER' }, // S12 赛季弹，行情同名
   // 5.8×42mm（DBP 系列）
   { cal: '58', ammo: 'DVP-88', market: '5.8x42mm DVP88' },
   { cal: '58', ammo: 'DVC-12', market: '5.8x42mm DVC12' },
@@ -102,13 +104,13 @@ export const AMMO_MARKET_PAIRS = [
   { cal: '4570', ammo: 'RN', market: '45-70 Govt RN' },
   { cal: '4570', ammo: 'FMJ', market: '45-70 Govt FMJ' },
   { cal: '4570', ammo: 'FTX', market: '45-70 Govt FTX' },
-  // 12 号霰弹（行情中文数量词「毫米」与 TTK「mm」、「Gauge独头」连写差异）
+  // 12 号霰弹（行情中文数量词「毫米」与 TTK「mm」、「Gauge独头」连写差异；
+  // DART 已从 S12 行情快照下架暂不登记——TTK 侧仍在（calibers.js 12ga 组），行情回归后再补）
   { cal: '12ga', ammo: '8.5mm 鹿弹', market: '12 Gauge 8.5毫米鹿弹' },
   { cal: '12ga', ammo: '箭形弹', market: '12 Gauge 箭形弹' },
   { cal: '12ga', ammo: '龙息弹', market: '12 Gauge 龙息弹' },
   { cal: '12ga', ammo: '独头 AP-20', market: '12 Gauge独头 AP-20' },
   { cal: '12ga', ammo: '独头 FTX', market: '12 Gauge独头 FTX' },
-  { cal: '12ga', ammo: 'DART', market: '12 Gauge DART' },
   // .50 AE
   { cal: '50ae', ammo: 'JHP', market: '.50 AE JHP' },
   { cal: '50ae', ammo: 'FMJ', market: '.50 AE FMJ' },
@@ -119,7 +121,7 @@ export const AMMO_MARKET_PAIRS = [
 ]
 
 /**
- * 行情侧未消费条目（15 / 67）与原因——不标 pen 只显「—」的口径依据：
+ * 行情侧未消费条目（12 / 67）与原因——不标 pen 只显「—」的口径依据：
  * ambiguous = 一对多歧义；noTtkAmmo = TTK 无同型条目（国服命名差异 / 未收录）；noCal = TTK 无该口径。
  * 注意「.45 ACP Super」名尾含零宽字符 U+200B（源数据如此，勿"顺手清理"导致对不上）。
  */
@@ -133,9 +135,6 @@ export const AMMO_MARKET_UNMAPPED = [
   { market: '5.7x28mm HT', reason: 'noTtkAmmo' },
   { market: '5.7 x 28mm HT+', reason: 'noTtkAmmo' },
   { market: '7.62 x 51mm LS', reason: 'noTtkAmmo' },
-  { market: '4.6 x 30mm AP ST', reason: 'noTtkAmmo' },
-  { market: '4.6 x 30mm FMJ ST', reason: 'noTtkAmmo' },
-  { market: '4.6 x 30mm CT', reason: 'noTtkAmmo' },
   { market: '玻纤柳叶箭矢', reason: 'noCal' },
   { market: '碳纤维刺骨箭矢', reason: 'noCal' },
   { market: '碳纤维穿甲箭矢', reason: 'noCal' },

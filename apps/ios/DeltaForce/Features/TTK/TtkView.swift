@@ -81,6 +81,10 @@ struct TtkView: View {
                         } label: {
                             Label(errCopied ? "已复制" : "复制错误信息", systemImage: errCopied ? "checkmark" : "doc.on.doc")
                         }
+                        // §7-8 触控目标 ≥44pt：复制是错误态唯一出口，bordered 默认 ~34pt 偏小
+                        //（对齐 Components.swift:440 RetryErrorRow 同款先例）
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
                         // 复制是错误态唯一出口：给出可见回执（「已复制」）+ 成功触感（§1.5 闭环反馈；
                         // condition 只在置 true 时触发，2s 还原时不补一声触感）
                         .sensoryFeedback(.success, trigger: errCopied) { _, newValue in newValue }
@@ -161,9 +165,14 @@ struct TtkView: View {
                             FilterMenu(caption: "弹药", options: ammoOptions, selection: $filterTag, defaultId: Self.defaultFilterTag)
                         }
                         .background(
-                            // 内容理想宽：横滚轴上 HStack 不被可视宽压缩，量到的是完整理想宽
+                            // 内容理想宽：横滚轴上 HStack 不被可视宽压缩，量到的是完整理想宽。
+                            // 测量走 GR + onChange(initial:) 直写状态（ListTopAwayProbe 同款机制）——
+                            // onPreferenceChange 在 List 行内不传播（此前两值恒 0 → chipsOverflow
+                            // 恒 false → 渐变恒白 = 右缘硬裁切，视觉复验实锤）；GR body 布局即执行、
+                            // onChange 直写 @State 不走 preference 管线，List 行内可靠（回顶探测同机制验证）
                             GeometryReader { geo in
-                                Color.clear.preference(key: ChipsContentWidthKey.self, value: geo.size.width)
+                                Color.clear
+                                    .onChange(of: geo.size.width, initial: true) { _, w in chipsContentWidth = w }
                             }
                         )
                     }
@@ -174,16 +183,15 @@ struct TtkView: View {
                     // 卡片右缘，渐隐带随之压到真实 chip 内容上；负 padding 实测不扩 List 行视口，故走本 API
                     .listRowInsets(EdgeInsets(top: 16, leading: 12, bottom: 16, trailing: 0))
                     .background(
-                        // 可视宽：ScrollView 边框即视口（含行内边距撑出的出血区域）
+                        // 可视宽：ScrollView 边框即视口（含行内边距撑出的出血区域）；测量机制同上
                         GeometryReader { geo in
-                            Color.clear.preference(key: ChipsViewportWidthKey.self, value: geo.size.width)
+                            Color.clear
+                                .onChange(of: geo.size.width, initial: true) { _, w in chipsViewportWidth = w }
                         }
                     )
                     // 离顶探测（回顶浮动钮数据源，共享 ListTopAwayProbe）：本行恒为列表首行，
                     // 其在命名坐标系的 minY 即滚动偏移
                     .background(ListTopAwayProbe(space: Self.listSpace, away: $showBackTop))
-                    .onPreferenceChange(ChipsContentWidthKey.self) { chipsContentWidth = $0 }
-                    .onPreferenceChange(ChipsViewportWidthKey.self) { chipsViewportWidth = $0 }
                     // 右缘渐隐遮罩（视觉复验修复：第 4 枚 chip 首屏被裁切却无「可横滚」暗示）：
                     // 尾端 16pt 白→透明 mask，内容淡出到卡片右缘（本行行底是 card，若按 bg 色做
                     // 渐变叠加会与行底错色成色带；mask 只取 alpha、与底色解耦）。未溢出时渐变恒白
@@ -231,6 +239,12 @@ struct TtkView: View {
             }
             .themedList()
             .listStyle(.insetGrouped)
+            // 吸顶垫实（视觉复验：滚动后行内容透过导航栏毛玻璃可辨，「MCX LT 329」的青色条、
+            // 穿N 徽章与标题叠加，画面杂乱）：导航栏（含常驻搜索抽屉区）与 Tab 栏垫 bg 实色——
+            // 未滚动时 bar 区域本就透出页面底色（同 Theme.bg），观感不变；滚动后行内容被完全
+            // 遮蔽。悬浮 Tab 胶囊为系统形态，页面级 toolbarBackground(for: .tabBar) 是官方控制入口
+            .toolbarBackground(Theme.bg, for: .navigationBar)
+            .toolbarBackground(Theme.bg, for: .tabBar)
             // 回顶浮动钮（思路库「回顶浮动钮」，行情页同款）：命名坐标系给 ListTopAwayProbe 当参照
             // （列表可视口）；钮本体收口共享 BackTopButton（Components.swift），行为逐字不变
             .coordinateSpace(name: Self.listSpace)
@@ -306,6 +320,10 @@ struct TtkView: View {
                     hapticTick += 1
                     query = "" // 回顶走 onChange(of: query)，与逐键输入同一通路
                 }
+                // §7-8 触控目标 ≥44pt：bordered 默认 ~34pt 偏小（Components.swift:440 实测口径）；
+                // 总则未豁免空态切换出口，本页三处出口按钮一次达标（对齐本轮 FilterChipLabel 垫层方向）
+                .buttonStyle(.bordered)
+                .controlSize(.large)
             }
             .frame(maxWidth: .infinity)
             .swapTransition() // 空态进场淡入 + 6pt 轻上移、离场只淡出（§3-H 内容分支口径）
@@ -321,6 +339,9 @@ struct TtkView: View {
                     armor = Self.defaultArmor
                     filterTag = Self.defaultFilterTag
                 }
+                // §7-8 触控目标 ≥44pt：同「清空搜索」出口按钮口径（bordered 默认 ~34pt 偏小）
+                .buttonStyle(.bordered)
+                .controlSize(.large)
             }
             .frame(maxWidth: .infinity)
             .swapTransition() // 空态进场淡入 + 6pt 轻上移、离场只淡出（§3-H 内容分支口径）
@@ -349,6 +370,8 @@ struct RankRow: View {
     var best: Double = 0
     /// 序号列宽随 Dynamic Type 缩放（锚与名次 sub 档同步走 subheadline）
     @ScaledMetric(relativeTo: .subheadline) private var indexWidth: CGFloat = 24
+    /// AX 特大字号分流开关：AX 档是离散环境值，横排 / 纵向布局零误判切换（见 body 注释）
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 右块第三行文案（web metaText 同口径）：「碎甲 N」只在护甲真正参与判定时出现——
     /// broke == 0（无甲口径）或 pass == 1（穿透全额，碎甲与否不影响掉血）时省略。
@@ -360,68 +383,15 @@ struct RankRow: View {
     }
 
     var body: some View {
-        // 行内主块间距走 Space 阶梯（sm）：与 GunDetail 弹药行同档同节奏，跨页恒量（§2 T8）
-        HStack(spacing: Theme.Space.sm) {
-            // 名次对齐雷达语言（DESIGN §4.4-7）：零填充 + sub 档，前三 accent 其余 faint
-            Mono(String(format: "%02d", index), step: .sub, color: index <= 3 ? Theme.accent : Theme.faint)
-                .frame(minWidth: indexWidth, alignment: .leading)
-            GunImage(img: combo.gun.img)
-            // 左块三行式（402pt 屏实测行内可用宽 ~130-160pt）：弹药行只放「徽标 + 弹名」——
-            // 旧版弹名与现价/未上架同行，最坏组合（穿N 徽标 35 + M855A1 APC+ 76 + 现价带分位 ~98）
-            // 超 200pt，唯一可伸缩的弹名被压成「…」、现价截成「现价 1,…」。而弹名是「每枪最佳」
-            // 模式的答案本体，被截等于整行失义。现价独占第三行后各行恒完整：弹药行最坏
-            // 35+76=111pt、现价行最坏 ~98pt，均低于行内可用宽下限——任何兵种 / 筛选组合不再截断折行
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                HStack(spacing: 6) {
-                    // 枪名截断承担（§7-3）：徽标族 fixedSize 不让宽，特大字号下由枪名截断兜底，不再折行顶高；
-                    // 先按 0.8 缩再截（视觉复验修复）：RPM 移上首行后 402pt 屏 SCAR-H 曾被截成「SCA…」——
-                    // minimumScaleFactor 让枪名单行内缩至 80% 保完整显示，不换行；缩放仅水平收缩、
-                    // 行高仍按原字体度量，不顶乱行高
-                    Text(combo.gun.zh).font(Theme.font(.md, weight: .semibold)).foregroundStyle(Theme.txStrong).lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    if combo.gun.burst == true { CategoryChip(text: "三连发") }
-                    if combo.gun.est == true || combo.ammo.est == true { CategoryChip(text: "估") }
-                    // 射速上移到枪名行（视觉复验修复）：RPM 是枪属性，原放弹药行使四件套
-                    //（弹名+穿N徽章+现价/未上架+RPM）在 402pt 屏超宽约 30pt 的根因。枪名行有富余
-                    //（burst / est 枪名全 ≤5 字符，带 chip 最坏 ~150pt < 行内可用宽）；minScale 兜底极端组合
-                    Text("\(Int(combo.gun.rpm)) RPM")
-                        .font(Theme.monoFont(.micro))
-                        .foregroundStyle(Theme.faint)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                HStack(spacing: 6) {
-                    // 徽标置前（与 web 端排行行同序）：fixedSize 恒完整，宽度压力由弹名承担
-                    PenBadge(pen: combo.ammo.pen)
-                    // 弹药名可中可英（「亚音速」「龙息弹」）：默认 design + 等宽数字；
-                    // 弹药行只剩弹名一个可变项（现价已独占第三行），常态恒完整显示；
-                    // lineLimit(1) + minScale 0.8 只在特大 Dynamic Type 下兜底，不折行
-                    //（M61 折成 M6/1 的教训），也不再出现整名被压成「…」
-                    Text(combo.ammo.n).font(Theme.font(.xs)).monospacedDigit().foregroundStyle(Theme.dim).lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                // 现价直达行情详情（机制与降级梯见共享 PriceLinkChip）
-                PriceLinkChip(item: market, marketReady: marketReady)
-            }
-            // 左右块最小间距走 Space.xs：与 GunDetail 弹药行、AmmoRow / PositionRow（AmmoView.swift）同令牌，
-            // 四种数据行同一最小列距（§2 T8 收编字面值）
-            Spacer(minLength: Theme.Space.xs)
-            VStack(alignment: .trailing, spacing: Theme.Space.xs) {
-                // 行内最强数字（DESIGN §4.4-2 主数字立权）：TTK 毫秒数 lead 档 bold——排行页比较的就是它。
-                // 榜首点亮 accent（web .rk-row.top1 .rk-ttv 同口径）：与 GunDetail 最佳弹药行同一套
-                // 「accent 数字 = 本口径最快」标记语言，68 行长榜第一眼先落在冠军数字上；
-                // 搜索收窄后榜首仍是所显行中最快（ranking 先排序再按词过滤，序不变），语义不漂
-                TtkValue(combo: combo, color: index == 1 ? Theme.accent : Theme.txStrong)
-                // TTK 比例条（web rk-bar 同口径）：条长 = 榜首/本行 TTK，68 枪长榜扫读不等逐个读数、
-                // 条长即相对快慢；高度吃在右块与左块（三行式）的高度差内，行高不变。慢行（>2.2× 榜首，
-                // web slow 同口径）条降 lineHover 灰——主数字 lead bold 权重不动（§4.4-2 契约不让）
-                TtkBar(
-                    ratio: TtkBar.ratio(best: best, ttk: combo.ttk),
-                    slow: TtkBar.isSlow(best: best, ttk: combo.ttk)
-                )
-                // 中文混排：默认 design + 等宽数字；补 lineLimit(1) 对齐 §7-3 单行纪律：
-                // 右块此前是全行唯一无约束文本，特大字号下折成两行顶乱行高
-                Text(shotsText).font(Theme.font(.xs)).monospacedDigit().foregroundStyle(Theme.dim).lineLimit(1)
+        Group {
+            // AX 特大字号离散分流（FilterChipLabel.stackedContent 同款范式）：AX5 下横排总宽 =
+            // 名次 ~77 + 枪图 58 + 左块三行文本 + 右块「185 ms」/比例条 200+pt（ScaledMetric
+            // 随字号放大），必超行宽——压缩分配把名次挤没、枪名/弹名压成省略号残段、右块顶出
+            // 右缘裁切（视觉复验）。AX 档是离散环境值，分流零误判；常规字号仍走原横排，零形变
+            if dynamicTypeSize.isAccessibilitySize {
+                stackedContent
+            } else {
+                compactContent
             }
         }
         .padding(.vertical, 2)
@@ -429,6 +399,143 @@ struct RankRow: View {
         // 行内现价按钮的动作经合并让位于整行导航，行情 Tab 仍可从 Tab 栏直达）
         .accessibilityElement(children: .combine)
         .accessibilityLabel(a11yLabel)
+    }
+
+    // MARK: 行内元素（横排 / 纵向两变体共用）：同一信息同字阶同语义色，布局切换不换装
+
+    /// 名次对齐雷达语言（DESIGN §4.4-7）：零填充 + sub 档，前三 accent 其余 faint
+    private var rankLabel: some View {
+        Mono(String(format: "%02d", index), step: .sub, color: index <= 3 ? Theme.accent : Theme.faint)
+            .frame(minWidth: indexWidth, alignment: .leading)
+    }
+
+    /// 枪名基座（font/color 共用）：compact 挂单行纪律（§7-3，见 compactContent 内注释），
+    /// stacked（AX）不挂约束——降级语义完整优先，放不下自然折行（FilterChipLabel
+    /// stackedContent value「行数不设限」同语义）
+    private var gunNameLabel: some View {
+        Text(combo.gun.zh).font(Theme.font(.md, weight: .semibold)).foregroundStyle(Theme.txStrong)
+    }
+
+    /// 三连发 / 估 标记（fixedSize 徽标族，两变体同位）
+    @ViewBuilder
+    private var accessoryChips: some View {
+        if combo.gun.burst == true { CategoryChip(text: "三连发") }
+        if combo.gun.est == true || combo.ammo.est == true { CategoryChip(text: "估") }
+    }
+
+    /// 射速（两变体同款单行 + minScale 兜底；compact 里移上枪名行的来历见 compactContent）
+    private var rpmLabel: some View {
+        Text("\(Int(combo.gun.rpm)) RPM")
+            .font(Theme.monoFont(.micro))
+            .foregroundStyle(Theme.faint)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+    }
+
+    /// 弹药行：徽标置前（与 web 端排行行同序），fixedSize 恒完整，宽度压力由弹名承担；
+    /// 弹药名可中可英（「亚音速」「龙息弹」）：默认 design + 等宽数字；lineLimit(1) + minScale 0.8
+    /// 只在特大 Dynamic Type 下兜底，不折行（M61 折成 M6/1 的教训）
+    private var ammoLine: some View {
+        HStack(spacing: 6) {
+            PenBadge(pen: combo.ammo.pen)
+            Text(combo.ammo.n).font(Theme.font(.xs)).monospacedDigit().foregroundStyle(Theme.dim).lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+
+    /// 现价直达行情详情（机制与降级梯见共享 PriceLinkChip）
+    private var priceChip: some View {
+        PriceLinkChip(item: market, marketReady: marketReady)
+    }
+
+    /// 行内最强数字（DESIGN §4.4-2 主数字立权）：TTK 毫秒数 lead 档 bold——排行页比较的就是它。
+    /// 榜首点亮 accent（web .rk-row.top1 .rk-ttv 同口径）：与 GunDetail 最佳弹药行同一套
+    /// 「accent 数字 = 本口径最快」标记语言，68 行长榜第一眼先落在冠军数字上；
+    /// 搜索收窄后榜首仍是所显行中最快（ranking 先排序再按词过滤，序不变），语义不漂
+    private var ttkMain: some View {
+        TtkValue(combo: combo, color: index == 1 ? Theme.accent : Theme.txStrong)
+    }
+
+    /// TTK 比例条（web rk-bar 同口径）：条长 = 榜首/本行 TTK，68 枪长榜扫读不等逐个读数、
+    /// 条长即相对快慢。慢行（>2.2× 榜首，web slow 同口径）条降 lineHover 灰——
+    /// 主数字 lead bold 权重不动（§4.4-2 契约不让）
+    private var ttkGauge: some View {
+        TtkBar(
+            ratio: TtkBar.ratio(best: best, ttk: combo.ttk),
+            slow: TtkBar.isSlow(best: best, ttk: combo.ttk)
+        )
+    }
+
+    /// 击杀 / 碎甲文案基座（中文混排：默认 design + 等宽数字）；compact 挂 lineLimit(1)
+    /// 对齐 §7-3 单行纪律（右块此前是全行唯一无约束文本，特大字号下折成两行顶乱行高），
+    /// stacked 放行折行
+    private var shotsLabel: some View {
+        Text(shotsText).font(Theme.font(.xs)).monospacedDigit().foregroundStyle(Theme.dim)
+    }
+
+    /// 常规字号横排布局（原 body 布局逐元素保留，零形变）。
+    /// 左块三行式（402pt 屏实测行内可用宽 ~130-160pt）：弹药行只放「徽标 + 弹名」——
+    /// 旧版弹名与现价/未上架同行，最坏组合（穿N 徽标 35 + M855A1 APC+ 76 + 现价带分位 ~98）
+    /// 超 200pt，唯一可伸缩的弹名被压成「…」、现价截成「现价 1,…」。而弹名是「每枪最佳」
+    /// 模式的答案本体，被截等于整行失义。现价独占第三行后各行恒完整：弹药行最坏
+    /// 35+76=111pt、现价行最坏 ~98pt，均低于行内可用宽下限——任何兵种 / 筛选组合不再截断折行
+    private var compactContent: some View {
+        // 行内主块间距走 Space 阶梯（sm）：与 GunDetail 弹药行同档同节奏，跨页恒量（§2 T8）
+        HStack(spacing: Theme.Space.sm) {
+            rankLabel
+            GunImage(img: combo.gun.img)
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                HStack(spacing: 6) {
+                    // 枪名截断承担（§7-3）：徽标族 fixedSize 不让宽，特大字号下由枪名截断兜底，不再折行顶高；
+                    // 先按 0.8 缩再截（视觉复验修复）：RPM 移上首行后 402pt 屏 SCAR-H 曾被截成「SCA…」——
+                    // minimumScaleFactor 让枪名单行内缩至 80% 保完整显示，不换行；缩放仅水平收缩、
+                    // 行高仍按原字体度量，不顶乱行高
+                    gunNameLabel.lineLimit(1).minimumScaleFactor(0.8)
+                    accessoryChips
+                    // 射速上移到枪名行（视觉复验修复）：RPM 是枪属性，原放弹药行使四件套
+                    //（弹名+穿N徽章+现价/未上架+RPM）在 402pt 屏超宽约 30pt 的根因。枪名行有富余
+                    //（burst / est 枪名全 ≤5 字符，带 chip 最坏 ~150pt < 行内可用宽）；minScale 兜底极端组合
+                    rpmLabel
+                }
+                ammoLine
+                priceChip
+            }
+            // 左右块最小间距走 Space.xs：与 GunDetail 弹药行、AmmoRow / PositionRow（AmmoView.swift）同令牌，
+            // 四种数据行同一最小列距（§2 T8 收编字面值）
+            Spacer(minLength: Theme.Space.xs)
+            VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+                ttkMain
+                // 条的高度吃在右块与左块（三行式）的高度差内，行高不变
+                ttkGauge
+                shotsLabel.lineLimit(1)
+            }
+        }
+    }
+
+    /// AX 特大字号纵向变体：名次+枪图+枪名 → 射速 → 弹药 → 现价 → 数值行 → 比例条，
+    /// 单列语义分段——每行独占整行宽，放大 3 倍级的内容不再横向争宽，名次 / 枪名 /
+    /// 弹名 / 主数字全部可辨。比例条（ScaledMetric 随字号放宽）单独成行不再与文本挤占；
+    /// 数值行首行基线对齐，「N 发 · 碎甲 N」放不下自然折行（shotsLabel 不设 lineLimit）
+    private var stackedContent: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            HStack(spacing: Theme.Space.sm) {
+                rankLabel
+                GunImage(img: combo.gun.img)
+                gunNameLabel
+            }
+            HStack(spacing: 6) {
+                rpmLabel
+                accessoryChips
+            }
+            ammoLine
+            priceChip
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                ttkMain
+                Spacer(minLength: Theme.Space.xs)
+                shotsLabel
+            }
+            ttkGauge
+        }
     }
 
     /// 成句转述：名次 / 枪 / 弹药 / 现价 / TTK / 击杀与碎甲发数 / 射速（TTK 与碎甲口径同视觉行：首发 / 碎甲省略规则一致）
@@ -730,17 +837,6 @@ struct PenMatrixView: View {
     }
 }
 
-/// TTK 筛选 chips 行的溢出测量键（右缘渐隐只在真溢出时启用；测量点见 TtkView 筛选区）
-private struct ChipsContentWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
-private struct ChipsViewportWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
 /// TTK 展示口径（web format.js fmtMs 的 iOS 对应物）：TTK = 0 即 BTK = 1——首发命中即倒，
 /// (BTK − 1) × 60000 / RPM 恒为 0。web 显「首发」，iOS 原显「0 ms」：数字上没错，语义上像数据缺失
 /// （「0 毫秒击杀」不是玩家口语），且双端同一行读数不同。ttk == 0 用严格等于（web `ms === 0` 同款）：
@@ -773,8 +869,13 @@ private struct TtkValue: View {
                 .lineLimit(1)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Mono(combo.ttkMillis.map(String.init) ?? "—", step: .lead, weight: .bold, color: color)
-                Text("ms").font(Theme.monoFont(.micro)).foregroundStyle(Theme.faint)
+                // minScale 0.8（与左块枪名 / 弹名既有配方一致）：Mono 非 nil 即走 lineLimit(1) +
+                // minimumScaleFactor（Theme.swift:358），特大 Dynamic Type（AX5）下本串是行内最宽文本，
+                // 无它则「185 ms」折成两行竖排、名次列被挤出可见区。缩放仅在宽度溢出时触发，
+                // 常态渲染与字阶不变，§4.4-2「主数字权重不让」按 lead+bold 保持
+                Mono(combo.ttkMillis.map(String.init) ?? "—", step: .lead, weight: .bold, color: color, minScale: 0.8)
+                // micro 小字一般放得下，补 lineLimit(1) 对齐「首发」分支的单行纪律，保底不折行
+                Text("ms").font(Theme.monoFont(.micro)).foregroundStyle(Theme.faint).lineLimit(1)
             }
         }
     }

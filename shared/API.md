@@ -68,6 +68,7 @@ Item 字段：
 | `maxHoldH` | number | 建议最长持有小时数（168） |
 | `chg24h` | number \| null | 现价相对 24h 前的涨跌幅（展示特征，不进判定）；null = 曲线不足 25 点 |
 | `chg7d` | number | 现价相对窗口首点（约 7 天前）的涨跌幅（展示特征，不进判定） |
+| `buyBlockers` | string[] | 关注带内（rank ≤ WATCH_RANK_MAX）未满足的买入门槛 key 列表（rank/profit/points/bounce/lowAge/slope/mkt，与 `analyze.mjs` buyGates 同一数组产出）；BUY 为空数组，带外字段不出现；页面「差一步」诊断区渲染（AmmoMarketView nearMissList） |
 | `official` | `{avg, dev, at}` | 官方均价参照（§7.5 锚 join；`dev` = (current − avg)/avg 按本快照现价现算）。**旁路参照：不进任何信号**；无锚 / 锚无该弹时字段不出现 |
 | `trade` | `{costPerRound, perCount, marketPrice, materials, version}` | 军需处兑换折算（kkrb 军需处兑换接口，fetch-once 10min TTL 拉取）：材料市价折算 `costPerRound`/发 → 兑 `perCount` 发，交易行现价 `marketPrice` 为上游同刻读数。**旁路参照：不进任何信号**；仅约 7 种可兑换弹有此字段（按弹名精确 join，命名差异宁缺毋滥） |
 | `signal` | `"BUY" \| "WATCH" \| "SELL" \| "WAIT"` | 见下方信号口径 |
@@ -87,7 +88,7 @@ Item 字段：
   - 曲线 ≥ 48 点；`bounceOffLow ≥ 0.03`（离底确认）；`lowAgeH ≥ 12`（近 12h 无新低=止跌确认）
   - `slope48 ≥ +0.02%/h`（体制不向下）
   - 随信号给 `stopLoss`（破位离场）与 `maxHoldH`（超时未达目标离场）
-- `WATCH`：`rank ≤ 0.35`（接近低位但未满足 BUY 全部门槛，先挂限价观察）
+- `WATCH`：`rank ≤ 0.35`（接近低位但未满足 BUY 全部门槛，先挂限价观察；差距明细见 `items[].buyBlockers`）
 - `SELL`：`rank ≥ 0.80` 且 `slope48 ≤ 0.05%/h`（贴近 7 天高位且动能转弱；
   强势上冲不催卖——守则使信号后 24h 平均跌幅 −0.53%→−0.77%）
 - `WAIT`：其余；曲线不足 24 点时 `rank = null`
@@ -111,7 +112,7 @@ Schema：[schema/radar-snapshot.schema.json](schema/radar-snapshot.schema.json)
 
 ### GET `/craft/craft.json` — 特勤处制造利润快照
 
-Schema：暂无独立 schema 文件（字段以本节为准）。数据源 moligod 特勤处制造页同名接口（公开传输编码：AES-256-GCM + gzip，密钥随响应头下发，`server/craft/snapshot.mjs` 内解码），利润口径为上游算好的预估值：**材料按现价买入 → 产出按现价 × 数量挂卖 → 扣手续费**。
+Schema：[schema/craft-snapshot.schema.json](schema/craft-snapshot.schema.json)。数据源 moligod 特勤处制造页同名接口（公开传输编码：AES-256-GCM + gzip，密钥随响应头下发，`server/craft/snapshot.mjs` 内解码），利润口径为上游算好的预估值：**材料按现价买入 → 产出按现价 × 数量挂卖 → 扣手续费**。
 
 顶层：
 

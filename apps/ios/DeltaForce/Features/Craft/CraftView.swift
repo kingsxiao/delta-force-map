@@ -376,6 +376,10 @@ struct CraftView: View {
 struct CraftBestCard: View {
     let item: CraftItem
     let placeLabel: String
+    /// 字号档位（§7-6，RadarView 行布局同款分流）：AX 特大字号主行降级竖排——单 HStack
+    /// 行宽谈判在 AX5 下崩坏（hero 被提议到不足 minScale 线截成「+3…」、名称截成碎片、
+    /// ×count /「每小时」图形级竖排折行），需整行降级分支兜底
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.md) {
@@ -391,50 +395,34 @@ struct CraftBestCard: View {
             }
             .accessibilityHidden(true)
 
-            HStack(spacing: Theme.Space.md) {
-                ItemThumb(pic: item.output.pic, size: 44)
-                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    HStack(spacing: 6) {
+            // 主行（§7-6 AX 韧性，RadarView 行布局同款分流）：常规字号横排——名称列 ↔ hero 列
+            // 同行分宽；AX 特大字号（AX1-AX5）整行降级竖排，hero 不再与名称列横向争宽。
+            // 不走 ViewThatFits 提供降级：它以 ideal 尺寸量测候选，而名称这类可折行 Text 的
+            // ideal = 单行完整宽——名称较长的配方在默认字号下就会被误判「放不下」恒走降级，
+            // 常规字号观感被改；AX 档是离散环境值，直接分流零误判
+            if dynamicTypeSize.isAccessibilitySize {
+                HStack(spacing: Theme.Space.md) {
+                    ItemThumb(pic: item.output.pic, size: 44)
+                    // AX 竖排行序：名称独占整行（放宽到 3 行，AX5 下型号不再截丢）→
+                    // 份数 + 徽标元信息行（份数不与名称争宽）→ hero 数字行（独行不截断）
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
                         Text(item.output.name)
                             .font(Theme.font(.md, weight: .semibold))
                             .foregroundStyle(Theme.txStrong)
-                            .lineLimit(2)
-                        if item.output.count > 1 {
-                            Text("×\(item.output.count)")
-                                .font(Theme.monoFont(.xs, weight: .semibold))
-                                .foregroundStyle(Theme.dim)
-                        }
-                    }
-                    // 徽标行 ViewThatFits 降级（§4.2-2 / §7-6，对齐 ItemDetailView 头部与本文件 CraftRow）：
-                    // 三枚徽标皆 fixedSize 恒保理想宽，而本列与右侧 hero 数字列同行分宽——字阶放大一两档
-                    // 徽标行就先于名称溢出、挤进 hero 列。降级顺序：先省「Lv.N」（详情页仍有）再省台名
-                    // （筛「全部」时它是「最佳出自哪台」的唯一标识，故晚于 Lv 退场），等级徽标恒留
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) {
-                            CategoryChip(text: placeLabel)
-                            GradeBadge(grade: item.output.grade)
-                            if let lv = item.requiredLevel {
-                                StatusChip(text: "Lv.\(lv)", tint: Theme.dim)
-                            }
-                        }
-                        HStack(spacing: 6) {
-                            CategoryChip(text: placeLabel)
-                            GradeBadge(grade: item.output.grade)
-                        }
-                        GradeBadge(grade: item.output.grade)
+                            .lineLimit(3)
+                        axMetaLine
+                        heroLine
                     }
                 }
-                Spacer(minLength: Theme.Space.sm)
-                // 主角数字：时利（hero 档 + 语义色，§1.3 同层级同档）；数字滚动（§3-E 单点
-                // 关键数字，SSE 快照替换后自动跟随；跨配方切换由调用处 .id(best.id) 换身份挡掉）。
-                // 列内垂直间距 Space.xs（T8 收编字面量 2；ItemDetailView 头部 hero 列同位同值，
-                // 骨架 CraftBestSkeleton 同槽早已是 xs——真实卡反而与自己的骨架不同构）
-                VStack(alignment: .trailing, spacing: Theme.Space.xs) {
-                    Mono(hourlyText, step: .hero, color: profitColor, minScale: 0.7)
-                        .numericChange(value: item.profitPerHour)
-                    Text("每小时")
-                        .font(Theme.font(.micro))
-                        .foregroundStyle(Theme.faint)
+            } else {
+                HStack(spacing: Theme.Space.md) {
+                    ItemThumb(pic: item.output.pic, size: 44)
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        nameLine
+                        badgeLine
+                    }
+                    Spacer(minLength: Theme.Space.sm)
+                    heroColumn
                 }
             }
 
@@ -453,6 +441,95 @@ struct CraftBestCard: View {
         .padding(.vertical, Theme.Space.xs)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(bestA11y)
+    }
+
+    /// 名称行（横排分支专用；AX 竖排分支用独占整行的 3 行名称 + axMetaLine）：产物名 ≤2 行 +
+    /// 产出份数。priority 落在名称文本上而非整个名称列（RadarView 行同款惯用法）：只接管本行内
+    /// 名称 ↔ 份数的协商，不把徽标行的理想宽一并锁死、徽标 ViewThatFits 降档照常触发；
+    /// 份数 fixedSize 恒单行——特大字号下短标签曾被协商挤压成「×1/50」图形级竖排残迹（§7-6）
+    private var nameLine: some View {
+        HStack(spacing: 6) {
+            Text(item.output.name)
+                .font(Theme.font(.md, weight: .semibold))
+                .foregroundStyle(Theme.txStrong)
+                .lineLimit(2)
+                .layoutPriority(1)
+            if item.output.count > 1 {
+                Text("×\(item.output.count)")
+                    .font(Theme.monoFont(.xs, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+
+    /// 徽标行（横排分支与 AX 竖排的 axMetaLine 共用，原主卡内实现原样）：三枚徽标皆
+    /// fixedSize 恒保理想宽，ideal 量测值确定——本卡唯一安全的 ViewThatFits 降级位。
+    /// 降级顺序：先省「Lv.N」（详情页仍有）再省台名（筛「全部」时它是「最佳出自哪台」的
+    /// 唯一标识，故晚于 Lv 退场），等级徽标恒留
+    private var badgeLine: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                CategoryChip(text: placeLabel)
+                GradeBadge(grade: item.output.grade)
+                if let lv = item.requiredLevel {
+                    StatusChip(text: "Lv.\(lv)", tint: Theme.dim)
+                }
+            }
+            HStack(spacing: 6) {
+                CategoryChip(text: placeLabel)
+                GradeBadge(grade: item.output.grade)
+            }
+            GradeBadge(grade: item.output.grade)
+        }
+    }
+
+    /// hero 数字列（横排分支）：主角数字时利（hero 档 + 语义色，§1.3 同层级同档）；数字滚动
+    /// （§3-E 单点关键数字，SSE 快照替换后自动跟随；跨配方切换由调用处 .id(best.id) 换身份挡掉）。
+    /// 列内垂直间距 Space.xs（T8 收编字面量 2；ItemDetailView 头部 hero 列同位同值，
+    /// 骨架 CraftBestSkeleton 同槽早已是 xs——真实卡反而与自己的骨架不同构）。
+    /// layoutPriority(1)：横向协商时主角列先保理想宽，挤压由名称列折行承担（§1.1 主数字立权）；
+    /// 实在放不下仍由 minScale 0.7 兜底。「每小时」fixedSize 恒单行——AX 放大下不逐字竖排
+    private var heroColumn: some View {
+        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+            Mono(hourlyText, step: .hero, color: profitColor, minScale: 0.7)
+                .numericChange(value: item.profitPerHour)
+            Text("每小时")
+                .font(Theme.font(.micro))
+                .foregroundStyle(Theme.faint)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .layoutPriority(1)
+    }
+
+    /// hero 数字行（竖排分支）：数字独占一行、「每小时」退居其下——AX5 下两者同排时
+    /// 「每小时」fixedSize 恒占理想宽，数字被提议到不足 minScale 0.7 下限、缩到底仍截断成
+    /// 「+31…」（验收截图 craft-ax5.png 实证）；数字独行后整行宽容纳完整数字绰绰有余，
+    /// minScale 0.7 仅留作更长数字的极端兜底
+    private var heroLine: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            Mono(hourlyText, step: .hero, color: profitColor, minScale: 0.7)
+                .numericChange(value: item.profitPerHour)
+            Text("每小时")
+                .font(Theme.font(.micro))
+                .foregroundStyle(Theme.faint)
+        }
+    }
+
+    /// AX 竖排分支的份数 + 徽标元信息行：×150 挪出名称行后与此同排——原与名称同排时
+    /// 楔在两行名称右半中腰悬空、归属不明（验收截图实证）。份数 fixedSize 恒理想宽，
+    /// 徽标 ViewThatFits 在「行宽 − 份数」内照常降档（先省 Lv.N 再省台名），最坏档
+    /// （仅等级徽标）加份数在整行宽下也必然放得下
+    private var axMetaLine: some View {
+        HStack(spacing: 6) {
+            if item.output.count > 1 {
+                Text("×\(item.output.count)")
+                    .font(Theme.monoFont(.xs, weight: .semibold))
+                    .foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            badgeLine
+        }
     }
 
     private var hourlyText: String {

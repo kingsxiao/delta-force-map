@@ -39,7 +39,12 @@ public enum BarkPush {
                 server = defaultServer
                 break
             }
-            server = "https://\(host)"
+            // URLComponents.host 不含端口，须像上方 https 分支一样显式拼上——
+            // JS 侧 WHATWG URL 的 u.host 含非默认端口（bark.mjs bark 分支
+            // `https://${u.host}`），漏拼会把 bark://自建域名:8443 注册成 443
+            // 的服务器，推送静默失败
+            let portPart = u.port.map { ":\($0)" } ?? ""
+            server = "https://\(host)\(portPart)"
         default:
             return nil
         }

@@ -238,4 +238,62 @@ struct SellEtaTests {
         #expect(clock?.levels.count == 24)
         #expect(clock?.levels == expected)
     }
+
+    // MARK: - 日抛 dayTradeEta / isDayTrade（与 shared/js/sellEta.js 同输入同输出对拍）
+    // 期望值全部由 node 对 shared/js/sellEta.js 的 dayTradeEta / isDayTradeItem
+    // 实跑产出（同 marketClock 系列配方），Swift 端按同形曲线与同浮点运算序对拍。
+
+    /// 日抛条目夹具（Fixtures.item 不带 taxRate 位，税率异常分支需自定税率）
+    private func dayTradeItem(current: Double?, taxRate: Double = 0.15, curve: [CurvePoint]) -> MarketItem {
+        MarketItem(name: "测试弹", current: current, taxRate: taxRate, curve: curve, signal: .wait)
+    }
+
+    @Test("日抛三常量：与 sellEta.js DAY_TRADE_* 逐值对齐（sellEta.js:268-272，改任一侧必须同步）")
+    func dayTradeConstants() {
+        #expect(SellEtaEngine.DayTrade.minNetPct == 0.05)
+        #expect(SellEtaEngine.DayTrade.maxH == 24)
+        #expect(SellEtaEngine.DayTrade.minEpisodes == 2)
+    }
+
+    @Test("dayTradeEta：正向路径与 sellEta.js 同输入对拍（node 实跑 medianH 12 / episodes 2 / sellFor 123.52941176470588）")
+    func dayTradeEtaHappyPath() {
+        // 「0-11 点 100 / 12-23 点 130」48 点曲线、现价 100、税率 0.15：
+        // sellFor = 100×1.05÷0.85，两段完整上涨各 12h
+        let curve = Fixtures.curve(hours: 48) { i in (i % 24) < 12 ? 100 : 130 }
+        let item = dayTradeItem(current: 100, curve: curve)
+        let eta = SellEtaEngine.dayTradeEta(item: item)
+        #expect(eta?.medianH == 12)
+        #expect(eta?.fastestH == 12)
+        #expect(eta?.episodes == 2)
+        #expect(eta?.sellFor == 123.52941176470588)
+        // 中位 12h ≤ maxH → 日抛成立（node isDayTradeItem 同输入 true）
+        #expect(SellEtaEngine.isDayTrade(item: item))
+    }
+
+    @Test("dayTradeEta：守卫分支全拒（曲线<24 点 / 现价缺失或非正 / 税率异常 / 上涨段不足）")
+    func dayTradeEtaGuards() {
+        let curve = Fixtures.curve(hours: 48) { i in (i % 24) < 12 ? 100 : 130 }
+        #expect(SellEtaEngine.dayTradeEta(item: dayTradeItem(current: 100, curve: Array(curve.prefix(23)))) == nil)
+        #expect(SellEtaEngine.dayTradeEta(item: dayTradeItem(current: nil, curve: curve)) == nil)
+        #expect(SellEtaEngine.dayTradeEta(item: dayTradeItem(current: 0, curve: curve)) == nil)
+        #expect(SellEtaEngine.dayTradeEta(item: dayTradeItem(current: -5, curve: curve)) == nil)
+        #expect(SellEtaEngine.dayTradeEta(item: dayTradeItem(current: 100, taxRate: 0, curve: curve)) == nil)
+        #expect(SellEtaEngine.dayTradeEta(item: dayTradeItem(current: 100, taxRate: 1, curve: curve)) == nil)
+        // 单段完整上涨 < minEpisodes（node 同输入实跑 eps=[24] → null）
+        let oneEps = Fixtures.curve(hours: 48) { i in i < 24 ? 100 : 130 }
+        #expect(SellEtaEngine.dayTradeEta(item: dayTradeItem(current: 100, curve: oneEps)) == nil)
+    }
+
+    @Test("isDayTrade：中位 == maxH 判日抛（边界含等号）、略超判否、eta 缺失且算不出判否")
+    func dayTradeJudgement() {
+        let curve = Fixtures.curve(hours: 48) { i in (i % 24) < 12 ? 100 : 130 }
+        let item = dayTradeItem(current: 100, curve: curve)
+        // node: isDayTradeItem(item, {medianH:24}) → true / {medianH:24.5} → false
+        let atLimit = SellEtaEngine.DayTradeEta(medianH: 24, fastestH: 24, episodes: 2, sellFor: 1)
+        let overLimit = SellEtaEngine.DayTradeEta(medianH: 24.5, fastestH: 24, episodes: 2, sellFor: 1)
+        #expect(SellEtaEngine.isDayTrade(item: item, eta: atLimit))
+        #expect(!SellEtaEngine.isDayTrade(item: item, eta: overLimit))
+        // eta 缺省且条目算不出（曲线不足 24 点）→ false（node 同输入 false）
+        #expect(!SellEtaEngine.isDayTrade(item: dayTradeItem(current: 100, curve: Array(curve.prefix(23)))))
+    }
 }

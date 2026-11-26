@@ -9,7 +9,7 @@
          - ledger.ammo 囤货台账：按弹名并集、同名本机优先（mergePositions）
          - mycost.ammo 买入价（SignalCard 自录）：按弹名并集、同名本机优先
          - 登录后拉云端与本地逐项合并落回两端，云端其他键原样保留；
-           登录期间星标 / 台账变化 → 2s 防抖回推（推送前先拉最新云端，
+           登录期间星标 / 台账 / 买入价变化 → 2s 防抖回推（推送前先拉最新云端，
            三键按同款口径合并，不用内存旧快照整文档覆盖对端改动）
          - 未登录不动云；登出只清会话，本地数据保留
    云端存什么的原则：只存「用户创作内容」（自选、台账、买入价这类丢了
@@ -54,10 +54,35 @@ function loadMycost() {
   }
 }
 
+/** 买入价轮询快照 / 定时器（见 startMycostWatch） */
+let lastSeenMycost = null
+let mycostTimer = 0
+
 function saveMycost(map) {
   try {
     localStorage.setItem(MYCOST_KEY, JSON.stringify(map))
+    // 云合并落地同步刷新轮询快照：登录拉取已随 pullAndMerge 上推过同一份，
+    // 落地不该被 watcher 当成新变更再补一枪（避免推拉空转）
+    lastSeenMycost = JSON.stringify(map)
   } catch { /* 隐私模式写入失败：仅本次会话生效 */ }
+}
+
+/** 买入价变更兜底监听：SignalCard（视图层）自录买入价直接落 localStorage，
+    本模块收不到同文档写入通知（storage 事件只在跨标签时触发），saveMycost
+    又只被云合并调用——只能低频轮询比对快照，变了汇入同一条 2s 防抖回推
+    （schedulePush 内部实时 loadMycost，无需传值；视图侧改为走本模块写入后
+    可换成事件通知）。定时器不随登出停：schedulePush 未登录直接短路，空转
+    成本仅 15s 一次 getItem+parse */
+function startMycostWatch() {
+  if (mycostTimer) return
+  lastSeenMycost = JSON.stringify(loadMycost())
+  mycostTimer = setInterval(() => {
+    const now = JSON.stringify(loadMycost())
+    if (now !== lastSeenMycost) {
+      lastSeenMycost = now
+      schedulePush()
+    }
+  }, 15000)
 }
 
 async function pullAndMerge() {
@@ -136,7 +161,7 @@ function schedulePush() {
   }, 2000)
 }
 
-/** 星标 / 台账变化 → 云推送的接线（模块单例只挂一次） */
+/** 星标 / 台账 / 买入价（轮询兜底）→ 云推送的接线（模块单例只挂一次） */
 function wireStarsSync() {
   if (wired) return
   wired = true
@@ -147,6 +172,7 @@ function wireStarsSync() {
   onPositionsChange((_, source) => {
     if (source === 'save') schedulePush()
   })
+  startMycostWatch()
 }
 
 /** 启动恢复：token 有效则恢复会话并拉一次云端（静默失败不打扰） */

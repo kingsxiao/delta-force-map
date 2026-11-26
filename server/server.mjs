@@ -378,20 +378,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const port = Number(argOf('port') || process.env.PORT || 8080)
   const host = argOf('host') || process.env.HOST || '0.0.0.0'
-  const radarIntervalMin = Number(
-    argOf('radar-interval') || process.env.RADAR_INTERVAL_MIN || 10
-  )
-  const craftIntervalMin = Number(
-    argOf('craft-interval') || process.env.CRAFT_INTERVAL_MIN || 10
-  )
+  // 间隔分钟统一解析：非数字 / <1 回落默认，上限钳 35791（×60000 恰在
+  // setTimeout 上限 2^31-1 ms 内）——NaN 与超出上限的值都会被 Node 当 1ms
+  // 立即触发，抓取循环退化为只受本轮抓取时长限速的请求洪泛（口径同下方
+  // anchorHours 的 isFinite 回落 + 钳制）
+  const toMinutes = (raw, dflt) => {
+    const n = Number(raw)
+    return Number.isFinite(n) && n >= 1 ? Math.min(n, 35791) : dflt
+  }
+  const radarIntervalMin = toMinutes(argOf('radar-interval') || process.env.RADAR_INTERVAL_MIN || 10, 10)
+  const craftIntervalMin = toMinutes(argOf('craft-interval') || process.env.CRAFT_INTERVAL_MIN || 10, 10)
   // 每日密码：日更数据，默认 30 分钟兜一轮（只为接住 0 点轮换）
-  const secretsIntervalMin = Number(
-    argOf('secrets-interval') || process.env.SECRETS_INTERVAL_MIN || 30
-  )
+  const secretsIntervalMin = toMinutes(argOf('secrets-interval') || process.env.SECRETS_INTERVAL_MIN || 30, 30)
   // 交易行全量 + 指数 + 战备差价：上游分钟级，默认 10 分钟一轮
-  const tradehouseIntervalMin = Number(
-    argOf('tradehouse-interval') || process.env.TRADEHOUSE_INTERVAL_MIN || 10
-  )
+  const tradehouseIntervalMin = toMinutes(argOf('tradehouse-interval') || process.env.TRADEHOUSE_INTERVAL_MIN || 10, 10)
   // 官方均价锚：--no-anchor 关闭；小时数非法回落 24，并钳在 [1, 500]——
   // setTimeout 上限 2^31-1 ms（≈596h），超出会被 Node 当 1ms 立即触发
   const noAnchor = argv.includes('--no-anchor')

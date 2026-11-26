@@ -250,6 +250,9 @@ struct SettingsView: View {
                         } label: {
                             Label("解除注册", systemImage: "bell.slash")
                                 .font(Theme.font(.md, weight: .semibold))
+                                // 语义色纪律（§7-4，同账号页「退出登录」）：破坏性动作文字走令牌 Theme.danger，
+                                // 不透出系统 .destructive 的饱和红——否则解除失败回声行的令牌红会与本按钮两种红同屏
+                                .foregroundStyle(Theme.danger)
                         }
                         .disabled(barkBusy)
                     } else {
@@ -327,6 +330,12 @@ struct SettingsView: View {
                 .listRowBackground(Theme.card)
             }
             .themedList()
+            // 静止态穿透修补（视觉验收）：themedList 的 safeAreaPadding 只抬「滚到底」的停留位，
+            // 页面停在顶部时长列表尾部仍铺满视口、渲染进悬浮胶囊区（Bark 卡 / AX5「制造版本」行
+            // 被压住、文字与 tab 图标互穿）。这里把视口下缘收到胶囊之上：凸钮顶距屏底实测 ≈121pt
+            // （themedList / 回顶钮同一口径），垫 140pt 全不叠；栏下区域由外层 Theme.bg 铺底，
+            // 玻璃胶囊浮在纯净深底上，滚动内容不再进栏体
+            .padding(.bottom, 140)
             // 条件信息行（收到推送 / 上次通知）进出统一淡入淡出驱动（§3-H 状态进场 animSwap 档）：
             // transition 挂在行上、animation 挂在包含 if 的 Form 层（TtkView 错误行同构写法）
             .motion(Theme.animSwap, value: app.channel.eventCount > 0)

@@ -118,7 +118,9 @@ onBeforeUnmount(() => {
 
     <Transition name="swap" mode="out-in" @after-enter="onStateRootEnter">
       <div v-if="loadState === 'loading'" key="loading" class="state-root sk-hold">
-        <SkeletonView variant="hero" />
+        <!-- cards 而非 hero：骨架是「结构预告」，须贴近 ready 首屏的六卡栅格
+             （MOTION.md §4；hero 是 /craft 单主卡形态，预告错结构则切换跳动大） -->
+        <SkeletonView variant="cards" />
       </div>
       <div v-else-if="loadState === 'empty'" key="empty" class="state-root">
         <div class="state-card">
@@ -176,6 +178,41 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 页头实时圆点（口径同行情三页）：--ok 脉冲 = 「实时」承诺，快照日期不是北京
+   今天时变灰停跳（口径见上方 beijingToday/isStale 注释）；scoped 不跨页，
+   别页定义管不到本组件 */
+.live-dot {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--ok); margin-left: 10px;
+  box-shadow: 0 0 8px var(--ok);
+  animation: pulse 2.2s var(--ease) infinite;
+}
+.live-dot.stale { background: var(--faint); box-shadow: none; animation: none; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+/* 过期提示条：主文案 dim 常驻、stale 升 --warn 警示（同行情/制造页同名规则，
+   恢复与其它页一致的新鲜度警示色） */
+.state-tip { color: var(--dim); font-size: var(--fs-md); padding: var(--sp-6) 0; }
+.stale-tip { color: var(--warn); }
+
+/* 空态 / 错误态卡（口径同 AmmoDetailView .state-card / .retry）：虚线框弱存在感
+   与正文卡区分；副文案降级保住主次层级；重试按钮走 accent 描边款贴全站按钮语言，
+   不落浏览器原生灰钮 */
+.state-card {
+  background: var(--card); border: 1px dashed var(--line); border-radius: var(--radius);
+  padding: var(--sp-6); color: var(--tx); margin: var(--sp-4) 0;
+}
+.state-card .dim { color: var(--faint); font-size: var(--fs-sm); }
+.retry {
+  background: var(--accent-bg); color: var(--accent); border: 1px solid var(--accent-dim);
+  border-radius: var(--radius); padding: 6px 18px; cursor: pointer; font-size: var(--fs-sm);
+  transition: background-color var(--t-med) var(--ease), transform var(--t-fast) var(--ease);
+}
+.retry:hover { background: var(--accent-soft); }
+.retry:active { transform: scale(.98); }
+.retry:disabled { opacity: .45; cursor: default; }
+
 /* 卡片栅格：桌面 3 列 / 中屏 2 列 / 窄屏单列（auto-fill 自适应，与全站栅格同语汇） */
 .sec-grid {
   display: grid;
@@ -237,21 +274,27 @@ onBeforeUnmount(() => {
 }
 .sec-copy-hint {
   font-size: var(--fs-2xs);
-  color: var(--faint);
+  color: var(--dim); /* faint 在 --lift 合成面上对比度差 0.2:1 过不了 AA，提一档 */
   min-width: 3em;
   text-align: right;
 }
 .sec-copy.done { border-color: var(--accent); }
 .sec-copy.done .sec-copy-hint { color: var(--accent); }
 
-/* 位置图：占位底（imgReady 铺底、到位淡入，motion.css「图片占位」段口径） */
+/* 位置图：占位底（imgReady 铺底、到位淡入，motion.css「图片占位」段口径）。
+   画幅统一 16/9 + cover：六图素材宽高比不一（实测 1600×757~1112，1.44~2.11），
+   仅 width:100%;height:auto 时矮图下方漏空、同排卡片底边参差（验收 V1）；定幅
+   后底边取齐，且三张素材恰为 16:9 零裁切，例外图居中裁边比例最小。aspect-ratio
+   放在 img 上而非容器：不依赖父级高度解析，懒加载未就绪（opacity:0）时也先占住
+   16/9 空间，入格不再跳动 */
 .sec-fig {
   margin: 0;
   line-height: 0;
 }
 .sec-fig img {
   width: 100%;
-  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
   display: block;
   opacity: 0;
   transition: opacity var(--t-slow) var(--ease);
@@ -273,6 +316,7 @@ onBeforeUnmount(() => {
   .sec-copy { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sec-card, .sec-copy, .sec-fig img { transition: none; }
+  .sec-card, .sec-copy, .sec-fig img, .retry { transition: none; }
+  .retry:active { transform: none; }
 }
 </style>

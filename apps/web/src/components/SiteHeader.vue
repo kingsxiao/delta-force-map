@@ -166,6 +166,48 @@ function syncTabsOverflow() {
   const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
   el.classList.toggle('can-scroll', more && !atEnd)
 }
+/* active tab 滚入条带可视区：手机窄屏 tabs 溢出成横向滚动条带，深链直开或
+   切页后当前 tab 可能整个在视口外，首屏看不出自己位于哪个版块。
+   落点必须是 snap 点（.tab 为 scroll-snap-align:start，即「tab 左缘贴条带左缘」）：
+   上一版 scrollIntoView(inline:center) 的居中落点不是 snap 点，被 proximity
+   吸附拉到相邻吸附位，条带右缘停在某个 tab 文字的中间——再宽的渐隐窗也只能
+   把贴缘字染成「前实后虚」的半字断面（视觉验收实拍「特勤处制造」切半）。
+   故手动算落点：候选 = 每个 snap 点中 active 完整可见者，取距居中目标最近的；
+   再优先选「条带右缘落在 tab 间隙或盒内边距、不切入任何文字」的吸附点——
+   右缘不压字，渐隐 mask（.can-scroll，溢出提示）只负责淡出后续词头。
+   条带不溢出（桌面宽屏）直接不动，零影响。 */
+function revealActiveTab() {
+  nextTick(() => {
+    const el = tabsEl.value
+    const active = el?.querySelector('.tab.active')
+    if (!el || !active) return
+    const max = el.scrollWidth - el.clientWidth
+    if (max <= 1) return // 无溢出无可滚（阈值与 syncTabsOverflow 的 more 判定同口径）
+    const band = el.getBoundingClientRect()
+    const ab = active.getBoundingClientRect()
+    const aL = el.scrollLeft + ab.left - band.left // active 左缘（内容坐标）
+    const aR = aL + ab.width
+    const cw = el.clientWidth
+    const boxes = [...el.querySelectorAll('.tab')].map((t) => {
+      const r = t.getBoundingClientRect()
+      return { L: el.scrollLeft + r.left - band.left, R: el.scrollLeft + r.right - band.left }
+    })
+    const fits = boxes.map((b) => b.L).filter((L) => L <= aL && L + cw >= aR)
+    if (!fits.length) return // active 比条带还宽（理论极端）：不硬滚，交给手动滑动
+    const ideal = aL - (cw - ab.width) / 2 // 居中目标（仅作候选排序基准）
+    fits.sort((x, y) => Math.abs(x - ideal) - Math.abs(y - ideal))
+    const PADX = 6 // .tab 盒内左右 padding：右缘切进这里不算切字
+    const clean = fits.find((L) => {
+      const edge = L + cw
+      return boxes.every((b) => edge <= b.L + PADX || edge >= b.R - PADX)
+    })
+    const left = Math.max(0, Math.min(clean ?? fits[0], max))
+    el.scrollTo({ left, behavior: 'instant' })
+  })
+}
+// 路由切换（activePath 跟随 route.path）与首访深链都各滚一次
+watch(activePath, revealActiveTab)
+onMounted(revealActiveTab)
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKey)
   const el = tabsEl.value
@@ -357,10 +399,12 @@ onBeforeUnmount(() => {
 }
 .tabs::-webkit-scrollbar { display: none; }
 /* 右缘渐隐 = 「右边还有 tab」的唯一可感信号（滚动条已藏）；class 由 JS 按真实
-   溢出挂摘（见 syncTabsOverflow），不溢出/已滚到最右时绝不出现 */
+   溢出挂摘（见 syncTabsOverflow），不溢出/已滚到最右时绝不出现。
+   渐隐窗 24→44px：24px 陡坡会把贴缘整字切成「左实右虚」的半字断面（观感如渲染
+   残缺而非溢出提示）；44px 缓坡让贴缘词整体淡出，读作「后面还有」 */
 .tabs.can-scroll {
-  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 24px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 44px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 44px), transparent 100%);
 }
 /* 账号 tab 文字按宽截断：8em（fs-sm 13px ≈ 104px）= 中文 8 字 / 英文约 14 字符，
    超出显示省略号。span 作为 .tab（inline-flex）的 flex item 自动块化，ellipsis 生效；
@@ -456,6 +500,23 @@ onBeforeUnmount(() => {
 /* 触屏没有键盘，快捷键字样失去意义：只留放大镜图标，点击仍可开面板 */
 @media (hover: none) and (pointer: coarse) {
   .k-key { display: none; }
+}
+/* 窄屏（--bp-mini 480px，base.css 断点表）按宽一并收窄 ⌘K 钮并调渐隐窗。
+   为什么按宽再藏一次：触屏规则只认介质，无头截图按桌面介质渲染（390px 首屏
+   ⌘K 字样仍在场）、桌面窄窗口也不落触屏分支。
+   为什么能治「半字切断」：mask 的不透明度在盒子边缘处恒为 0，但被边缘裁掉的
+   笔画恰在边缘内侧，其可见部分的不透明度 = 距边缘距离/窗宽——窗越宽，贴边
+   笔画越接近实色，切断感越锐（44px 窗时「行」可见半边 86→100%，像硬压断）。
+   真正的出路是把切点整字推出去：藏 ⌘K 字样省 ~26px，390px 首屏切点从「行」
+   字中间落到其后的词间空隙，交易行完整实色；渐隐窗随之 44→28px——切点右移
+   后「行」尾距边缘仅 ~20px，44px 窗下只剩 ~45% 又成鬼影，28px 窗下 ≥71% 且
+   渐隐带明确咬在交易行之后的空隙上，「还有更多」可感而无整字被切 */
+@media (max-width: 480px) {
+  .k-key { display: none; }
+  .tabs.can-scroll {
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
+  }
 }
 
 /* ===== 快捷跳转面板：dialog 在 top-layer，margin 即定位（命令面板落上 1/8 处）。

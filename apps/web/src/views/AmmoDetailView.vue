@@ -132,6 +132,12 @@ watch(item, () => {
   //（幂等，与 useReveal 内部去重口径一致）
   nextTick(() => observeRoot(rootEl.value))
 })
+/* 五分支互切套 out-in 过渡（MOTION.md §4.1）：就绪根节点要等旧态淡出完才
+   插入 DOM，上面 onMounted / watch 的 nextTick 批次那一刻它还不在 DOM 里，
+   observeRoot 会扑空、新 .reveal 永远停在 opacity:0——@enter 在节点插入后
+   立刻触发，这里补挂一次（observeRoot 只观察尚未 .in 的节点，重复调用无
+   副作用；watch 保留给 RM 等过渡被关成瞬时的场景兜底，口径同 AccountView） */
+function onStateRootEnter() { observeRoot(rootEl.value) }
 onUnmounted(() => {
   document.title = prevTitle
   clearTimeout(posTipTimer)
@@ -159,7 +165,7 @@ onUnmounted(() => {
               @load="imgReady" @error="hideImg"
             >
           </span>
-          <h1>{{ item.name }}</h1>
+          <h1 :title="item.name">{{ item.name }}</h1>
           <span v-if="item.rank == null" class="sig wait">{{ item.reason || '数据不足' }}</span>
           <span v-else class="sig" :class="SIGNAL_META[item.signal].cls">{{ SIGNAL_META[item.signal].label }}</span>
           <button
@@ -176,7 +182,7 @@ onUnmounted(() => {
 
     <!-- 五分支互切（Transition mode="out-in"，MOTION.md §4.1）：item 命中 /
          快照在而弹名未命中 / 错误 / 空态 / 首载骨架（cache 秒开时不经骨架） -->
-    <Transition name="swap" mode="out-in">
+    <Transition name="swap" mode="out-in" @enter="onStateRootEnter">
       <!-- 就绪：走势大图 + 关键数据 + 操作参考 -->
       <div v-if="item" key="ready" class="state-root">
         <section class="block reveal">
@@ -363,6 +369,12 @@ onUnmounted(() => {
   flex: 0 1 auto; min-width: 0; margin: 0;
   overflow: hidden; text-overflow: ellipsis;
 }
+/* 触屏无 hover，h1 的 :title 兜底不可达：手机上允许弹名换行，别把「自己是谁」
+   截进省略号（compact-head 的 nowrap 是全站子页共用规则，只能在页内覆盖）；
+   换行后 ellipsis 不再触发（它只对 nowrap 生效），星标 flex:none + auto 右推不受影响 */
+@media (max-width: 680px) {
+  .dt-title h1 { white-space: normal; }
+}
 .dt-title-plain { margin: 0; }
 .dt-icw {
   position: relative; flex: none;
@@ -471,6 +483,12 @@ onUnmounted(() => {
 .st-v.down, .st-sub.down { color: var(--danger); }
 .st-v.accent, .st-sub.accent { color: var(--accent); }
 .st-sub.off-bad { color: var(--danger); }
+/* .st-sub 承载的是实义数字/关键术语（挂卖价、TTK 术语等）：窄屏 2 列格被省略号
+   切掉就是丢信息，≤680px 一律允许换行、宁可两行不截断（ellipsis 仅对 nowrap
+   生效；桌面 4 列宽够，维持单行） */
+@media (max-width: 680px) {
+  .st-sub { white-space: normal; }
+}
 .st-pen { display: inline-flex; align-items: center; min-height: 1.3em; }
 
 /* ---------- 7 天分位轨道（满宽面板；刻度/填充染色的口径同全表 .rank-bar） ---------- */

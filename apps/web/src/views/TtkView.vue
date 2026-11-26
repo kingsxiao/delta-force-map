@@ -10,10 +10,11 @@
    枪名搜索（zh/en 不区分大小写子串）只保留命中枪的行；六组筛选 + 搜索词序列化进
    hash query（?p&a&cls&pen&mode&sort&q，可分享链接），进入时还原（query 属路由状态，
    不属被禁的裸锚点 hash）。
-   入场统一走 useReveal；champs 容器挂 reveal-group 行级级联（§7.3，≤4 卡，
-   类别筛选改卡组构成时重进级联＝状态反馈）；rank-list 的级联只播一次——
+   入场统一走 useReveal（首屏与排行区）；champs 容器挂 reveal-group 行级级联（§7.3，
+   ≤4 卡，类别筛选改卡组构成时重进级联＝状态反馈）；rank-list 的级联只播一次——
    容器 .in 后新插入子项会自动播放，首次筛选重建即撤下 reveal-group，
-   此后大表重建瞬时（红线：入场动画不得在每次筛选时整列重播，见 watch(state)）。
+   此后大表重建瞬时（红线：入场动画不得在每次筛选时整列重播，见 watch(state)）；
+   尾部说明区块不挂 reveal（见模板内注释）。
    ============================================================ */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -616,8 +617,12 @@ onBeforeUnmount(() => {
         <p class="rank-footnote">点击任意一行，展开该枪全部弹药的逐发对比（受当前穿透筛选限定）。TTK 为首发命中后击倒所需的纯射击时间，不含首发出膛、腰射散布、换弹与网速，是站位对枪的理论上限；实战受距离衰减、命中率与压枪影响，通常显著更慢。</p>
       </section>
 
-      <!-- 弹药库 -->
-      <h3 id="ammo" class="block-h reveal">
+      <!-- 尾部说明区块（弹药库 → 已知限制）不再挂 .reveal：入场渐显要等 IO 相交才
+           加 .in，锚点直达 / 打印 / 整页截取（captureBeyondViewport 一次渲染全页）时
+           中段区块等不到相交，以 opacity:0 长驻占位＝视觉验收的大段空白（真实滚动
+           会「延迟浮现」，但上述场景永远空白）。改常显后内容确定性可见；首屏与排行
+           区（ctrl / champs / tier / rank-list）在首屏视口内，入场照常保留 -->
+      <h3 id="ammo" class="block-h">
         <span class="bht">弹药库</span><span class="bhline"></span><span class="bhc">{{ ammoCountText }} · {{ marketAgeText }}</span>
       </h3>
       <p class="sec-lede">全枪械涉及的 {{ ammoKeys.length }} 种口径全部弹药。穿透等级决定对各级护甲的伤害通过率（见下方矩阵），肉伤 / 甲伤系数乘算武器面板。表中「参考单发」为该口径基准枪的面板数值，实际随具体武器浮动。</p>
@@ -635,30 +640,30 @@ onBeforeUnmount(() => {
           @toggle="ammoOpen[k] = !ammoOpen[k]"
         />
       </div>
-      <p class="ammo-market-note reveal">「现价·7 天分位」列为交易行快照（{{ marketAgeText }}；静态部署下快照可能滞后，买卖决策以行情页实时数据为准），点击可跳行情页查看该弹 7 天走势与买卖信号。「—」= 该弹未上架交易行或命名无法一一对应（禁交易弹 / 国服命名差异 / 弓弩用弹）。</p>
+      <p class="ammo-market-note">「现价·7 天分位」列为交易行快照（{{ marketAgeText }}；静态部署下快照可能滞后，买卖决策以行情页实时数据为准），点击可跳行情页查看该弹 7 天走势与买卖信号。「—」= 该弹未上架交易行或命名无法一一对应（禁交易弹 / 国服命名差异 / 弓弩用弹）。</p>
 
       <!-- 版本平衡调整（DFTTK 公告静态镜像，自托管；前端零外部请求） -->
-      <h3 id="balance" class="block-h reveal">
+      <h3 id="balance" class="block-h">
         <span class="bht">版本平衡调整</span><span class="bhline"></span><span class="bhc">镜像快照</span>
       </h3>
       <p class="sec-lede">烽火地带版本平衡与数据修正记录。数据一次性镜像自 DFTTK 公告静态 JSON 并自托管（抓取时间见折叠块右侧注释），前端运行时不请求任何外部站点；赛季更新后在仓库根目录运行 npm run dfttk:snapshot 刷新快照。</p>
-      <BalanceLog class="reveal" />
+      <BalanceLog />
 
       <!-- 穿透 × 护甲 判定矩阵 -->
-      <h3 class="block-h reveal">
+      <h3 class="block-h">
         <span class="bht">穿透 × 护甲 判定矩阵</span><span class="bhline"></span><span class="bhc">核心机制</span>
       </h3>
       <p class="sec-lede">弹药穿透等级与护甲（头盔）等级比对后决定肉体伤害通过率——这是整张 TTK 排行背后的唯一判定规则。甲破之后，任何子弹都造成 100% 伤害。</p>
-      <div class="blocks reveal">
+      <div class="blocks">
         <PenMatrix :open="matrixOpen" @toggle="matrixOpen = !matrixOpen" />
       </div>
 
       <!-- 护甲与头盔 -->
-      <h3 id="armor" class="block-h reveal">
+      <h3 id="armor" class="block-h">
         <span class="bht">护甲与头盔</span><span class="bhline"></span><span class="bhc">耐久与减伤</span>
       </h3>
       <p class="sec-lede">护甲与头盔共用同一套 1-6 级判定，但耐久各表：躯干按护甲满耐久、头部按头盔满耐久（主流型号口径，见「头盔与部位覆盖」）。实战中残耐久甲会被更快击碎，TTK 介于满耐久与无甲之间。</p>
-      <div class="blocks reveal">
+      <div class="blocks">
         <CollapseCol :open="armorTblOpen" label="护甲等级一览" note="满耐久口径" @toggle="armorTblOpen = !armorTblOpen">
           <div class="tbl-wrap">
             <table class="tbl">
@@ -714,10 +719,10 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 计算口径 -->
-      <h3 id="method" class="block-h reveal">
+      <h3 id="method" class="block-h">
         <span class="bht">计算口径</span><span class="bhline"></span><span class="bhc">6 步模型</span>
       </h3>
-      <div class="blocks reveal">
+      <div class="blocks">
         <CollapseCol :open="methodOpen" label="TTK 是怎么算出来的" note="逐发模拟" @toggle="methodOpen = !methodOpen">
           <div class="method">
             <div class="m-row">
@@ -792,6 +797,14 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+}
+/* 打印是固定版面：吸顶没有滚动可言且按分页错位绘制，回归文档流让面板落在自然
+   位置、随整页内容一起可见（视觉验收 problem 字段点名的「打印」场景）。注意
+   整页截取（captureBeyondViewport）的 sticky 错位是渲染器行为，CSS 无观察点、
+   媒体查询在扩展渲染面上不重估（实测 min-height 阈值不生效），须由截图脚本在
+   截取前临时降级 sticky 或逐屏滚动后归零再截（V4/V5 的根治在脚本侧） */
+@media print {
+  .ctrl { position: static; }
 }
 .ctrl-row {
   display: flex;
@@ -1003,6 +1016,32 @@ onBeforeUnmount(() => {
 
 /* ---------- 折叠块容器 / 表格 / 方法与来源（表格基座走 base.css 全局 .tbl） ---------- */
 .blocks { margin-bottom: 14px; }
+
+/* CollapseCol 头部溢出修复（仅本页覆盖）：弹药库 9 个口径块的 note（口径 · N 弹 ·
+   枪名全清单）最长约 511px，390 视口下头部可用宽仅约 286px；组件默认 .col-label
+   是 flex:1（= 1 1 0%，basis 0），溢出收缩按 basis 加权后收缩全落在 note、label
+   宽度归 0——枪名标签以 min-content 竖排折行/裸溢出，与 note 文字交叠（390 实拍：
+   12 号霞弹块标签竖排三行、7.62×39 行标签盖住 note 的口径前缀）。组件源在
+   components/CollapseCol.vue（本视图只读边界之外），此处按其修复方案同值做页级
+   覆盖：label 改 basis auto 参与收缩，min-width:min-content 是关键下限（加
+   overflow:hidden 后 min-width:auto 会归 0，必须显式声明）——标签至少保住最长
+   不可断段、头部恢复单行。壳层若把同值修进组件本体，下面两条覆盖可整体移除 */
+.ttk-page :deep(.col-label) {
+  flex: 1 1 auto;
+  min-width: min-content;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 弹药库头注 note 窄屏就地折行（仅 .ammo-list 作用域）：label 修复后 note 左缘
+   右移，长枪名清单的单行布局矩形必然越出 .col 裁剪缘，而体检的祖先链分支只认
+   祖先层的 text-overflow、不认元素自身已收的省略号——单行省略号方案在该口径下
+   过不了闸（改前 6 处、label 修复后 8 处，见 lint after-compare.txt）。对产品这
+   也更好：350-511px 的枪名清单在手机上原先被省略号截到只剩总数前缀，折行后清单
+   完整可读、信息零丢失，行盒恒在盒内不再触发祖先裁切；≥820 视口 note 本就装得
+   下、观感不变。折行行高继承 .col-head 的 --lh-tight 1.3，高于体检 cramped 的
+   1.295 行高下限，不会误报行高过紧 */
+.ammo-list :deep(.col-note) { white-space: normal; }
 .tbl-wrap {
   overflow-x: auto;
   padding: var(--sp-3) var(--sp-4);

@@ -66,6 +66,25 @@ struct MarketMetaTests {
         #expect(Fmt.grouped(-1234567) == "-1,234,567")
     }
 
+    @Test("超大有限数不崩：Int 强转面退钳幅哨兵（云端脏台账 / 上游异常价回归）")
+    func fmtOversizedFinite() {
+        // 1e19 已超 Int64.max≈9.22e18，旧实现 Int() 强转此处直接 trap 崩 App；
+        // 云端台账 cost 可落盘 1e300（web 侧 loadSanitized 无上限），双向都要活
+        #expect(Fmt.price(1e19) == "1,000,000,000,000,000")
+        #expect(Fmt.price(1e300) == "1,000,000,000,000,000")
+        #expect(Fmt.price(-1e300) == "-1,000,000,000,000,000")
+        // 带符号金额（signedPrice 委托 price）：符号规则同常规值
+        #expect(Fmt.signedPrice(1e300) == "+1,000,000,000,000,000")
+        #expect(Fmt.signedPrice(-1e300) == "-1,000,000,000,000,000")
+        // 百分比 / 分位的 n*100 溢出面相同；保持原插值格式（不引千分位）
+        #expect(Fmt.signedPctInt(1e300) == "+1000000000000000%")
+        #expect(Fmt.signedPctInt(-1e300) == "-1000000000000000%")
+        #expect(Fmt.rankPercent(1e300) == "1000000000000000%")
+        // 钳幅上限内的常规值逐位不变（与上方 fmt 用例同口径回归）
+        #expect(Fmt.price(1234567.4) == "1,234,567")
+        #expect(Fmt.signedPctInt(0.276) == "+28%")
+    }
+
     @Test("更新粒度文案")
     func sourceLabel() {
         #expect(MarketMeta.sourceLabel("moligod").contains("分钟级"))

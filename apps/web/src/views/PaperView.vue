@@ -209,10 +209,14 @@ onBeforeUnmount(() => {
       <p class="meta">本地纸面交易 · 本金 {{ fmt(INITIAL_CASH) }} · 数据存本机（不上云、不用登录）</p>
     </header>
 
-    <!-- 操作回声 -->
-    <Transition name="swap">
-      <p v-if="tip" class="state-tip" :class="{ warn: tipKind === 'warn' }" role="status">{{ tip }}</p>
-    </Transition>
+    <!-- 操作回声（页顶份：重置账户等无面板展开时的唯一可见反馈）：固定高度占位——
+         回声出现/消失不再把下方内容顶下一条文字高；role=status 放在常驻占位上，
+         live region 先于内容存在，读屏只播报这一处 -->
+    <div class="tip-slot" role="status">
+      <Transition name="swap">
+        <p v-if="tip" class="state-tip" :class="{ warn: tipKind === 'warn' }">{{ tip }}</p>
+      </Transition>
+    </div>
 
     <Transition name="swap" mode="out-in">
       <div v-if="loadState === 'loading'" key="loading" class="state-root sk-hold">
@@ -274,9 +278,13 @@ onBeforeUnmount(() => {
                     <td>
                       <span class="it-cell">
                         <span class="icw" :style="{ '--gd': gradeVar(b.grade) }">
+                          <!-- 图标占位垫底（视觉验收 V4）：图标是远程 CDN 资源，懒加载
+                               期间/加载失败时露出品级色菱形，不再呈现被误读为复选框的
+                               空描边方块；img 就位后盖住占位，列内只剩两种一致形态 -->
+                          <span class="ic-ph" aria-hidden="true"></span>
                           <img v-if="b.pic" class="ic" :src="b.pic" alt="" loading="lazy" decoding="async">
                         </span>
-                        <span class="it-title">{{ b.name }}</span>
+                        <span class="it-title" :title="b.name">{{ b.name }}</span>
                       </span>
                     </td>
                     <td class="num"><span class="grade-dot" :style="{ color: gradeVar(b.grade) }">{{ b.grade ?? '—' }}</span></td>
@@ -307,6 +315,10 @@ onBeforeUnmount(() => {
                             买 1 发 = {{ fmt(b.current) }}；卖 1 发税后 = {{ fmt((b.current || 0) * (1 - (b.taxRate ?? 0.15))) }}
                             <template v-if="acc.positions[b.name]"> · 持仓 {{ acc.positions[b.name].qty.toLocaleString('zh-CN') }} 发 @ 均 {{ fmt(acc.positions[b.name].cost / acc.positions[b.name].qty) }}</template>
                           </span>
+                          <!-- 交易回声（面板份）：买/卖/清仓发生在表中任意展开行里，
+                               就近出现才有可见反馈——页顶份在首屏外时点击处此前毫无回声；
+                               aria-hidden 防与页顶 role=status 重复播报 -->
+                          <p v-if="tip" class="state-tip panel-tip" :class="{ warn: tipKind === 'warn' }" aria-hidden="true">{{ tip }}</p>
                         </div>
                       </div>
                     </td>
@@ -393,9 +405,12 @@ onBeforeUnmount(() => {
 .hero-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); }
 .hero-kicker { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--dim); letter-spacing: .08em; margin: 0; }
 .hero-diamond { width: 7px; height: 7px; background: var(--accent); transform: rotate(45deg); }
-.acc-grid { display: grid; grid-template-columns: 240px 1fr; gap: var(--sp-5); align-items: center; }
+/* 权益列 minmax 而非定宽 240px：--fs-hero 的 10 位大数实际占宽 ≈265px，定宽装不下
+   ——溢出数字吃掉列 gap、与「现金」列粘连成一串数字（视觉验收）；max 取 auto，
+   负号/更大权益到 11 位时轨道随内容自动放宽，间距不会被压掉 */
+.acc-grid { display: grid; grid-template-columns: minmax(280px, auto) 1fr; gap: var(--sp-5); align-items: center; }
 .acc-label { margin: 0 0 4px; font-size: var(--fs-xs); letter-spacing: .08em; }
-.acc-equity { margin: 0; font-family: var(--mono); font-size: 38px; font-weight: 700; color: var(--tx-strong); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.acc-equity { margin: 0; font-family: var(--mono); font-size: var(--fs-hero); font-weight: 700; color: var(--tx-strong); line-height: 1.15; font-variant-numeric: tabular-nums; }
 .acc-pnl { margin: 4px 0 0; font-family: var(--mono); font-size: var(--fs-md); font-weight: 600; }
 .acc-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-4); }
 .acc-v { margin: 0; font-family: var(--mono); font-size: var(--fs-lg); color: var(--tx); font-variant-numeric: tabular-nums; }
@@ -412,6 +427,9 @@ onBeforeUnmount(() => {
 
 .block { margin-bottom: var(--sp-5); }
 .blk-title { font-size: var(--fs-md); color: var(--tx); margin: 0 0 var(--sp-3); }
+/* 宽表包进横向滚动容器（口径对齐 CraftView .tbl-scroll）：手机窄屏下表格天然超宽，
+   不收进容器会把整页撑出横向滚动（体检实测 390px 宽整页溢出 53px） */
+.tbl-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
 .row-click { cursor: pointer; }
 .row-click:hover .it-title { color: var(--tx-strong); }
 
@@ -441,27 +459,70 @@ tr.expander .exp-clip { grid-template-rows: 1fr; transition: grid-template-rows 
 
 .it-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .icw {
-  flex: none; width: 36px; height: 36px; border-radius: var(--radius-sm);
+  position: relative; flex: none; width: 36px; height: 36px; border-radius: var(--radius-sm);
   background: var(--bg2); border: 1px solid color-mix(in srgb, var(--gd, var(--line)) 35%, transparent);
   display: inline-flex; align-items: center; justify-content: center;
 }
-.ic { max-width: 28px; max-height: 28px; }
-.it-title { color: var(--tx); }
+/* 品级色菱形占位（视觉验收 V4）：inset+margin:auto 居中、永远垫底，img 就位后
+   盖住它——列内只余「有图 / 品级色占位」两种一致形态，不再有空方块（形似复选框）
+   与加载碎片混排；品级取色同 .grade-dot 用全量 --lv 色 */
+.ic-ph {
+  position: absolute; inset: 0; margin: auto; width: 10px; height: 10px;
+  background: var(--gd, var(--line)); transform: rotate(45deg);
+}
+.ic { position: relative; max-width: 28px; max-height: 28px; }
+/* 超长弹名截断而非折行（视觉验收 V3）：此前名称列被压到 ~90px，弹名普遍折 2 行、
+   最长 4 行，行高节奏断裂而数字列留白充裕。min-width:0 让被挤压时缩标题出省略号
+   （数字列内容天然不可折、名称列是唯一弹性列）；桌面宽屏名称充裕永不触发，
+   全名经 :title 悬停可读 */
+.it-title { color: var(--tx); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strong { color: var(--tx-strong); font-weight: 600; }
 .grade-dot { font-family: var(--mono); font-weight: 700; }
-.sig { font-size: var(--fs-xs); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
-.sig.buy { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
-.sig.sell { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
-.sig.watch { color: var(--info); border-color: color-mix(in srgb, var(--info) 40%, var(--line)); }
-.sig.wait { color: var(--faint); }
+/* 信号徽章不写本地规则：回落 base.css 收编实现（11px mono + --radius-pill，观望
+   去描边降素文本）——此前 scoped 同名规则与全局 .sig.wait 同权重，border 简写
+   压掉全局「观望降噪」口径，本页观望全渲染成描边胶囊，与雷达/弹药页不一致 */
+
+/* 操作回声基础样式（对齐雷达/制造页同名口径）：此前本页只有 .warn 色，回声以
+   默认素文本零外距挤在页头分隔线下；本页两个落点都比页顶裸排收得更紧（见下两条） */
+.state-tip { color: var(--dim); font-size: var(--fs-md); padding: var(--sp-6) 0; }
 .state-tip.warn { color: var(--danger); }
+/* 页顶回声占位：min-height 罩住一条收窄后的回声全高——出现/消失不改变文档流高度；
+   离场副本脱流（同 motion.css .flip-leave-active 手法）：连续操作时新旧回声原位
+   交叠淡出，不叠加高度。占位内收窄垂直留白：--sp-6 是页顶裸排行的呼吸空间，
+   常驻占位不需要那么高 */
+.tip-slot { position: relative; min-height: calc(var(--fs-md) * var(--lh-body) + 2 * var(--sp-2)); }
+.tip-slot .state-tip { padding: var(--sp-2) 0; }
+.tip-slot .swap-leave-active { position: absolute; }
+/* 面板内交易回声：flex-basis 100% 独占一行落到按钮/持仓提示下方，只留一行上距 */
+.state-tip.panel-tip { flex: 0 0 100%; padding: var(--sp-2) 0 0; }
+
+/* 错误态卡与重试按钮（对齐 MarketRadarView 同名口径）：此前裸文本 + 浏览器默认
+   浅灰按钮击穿深色基调，也无 hover/active/disabled 反馈 */
+.state-card {
+  background: var(--card); border: 1px dashed var(--line2); border-radius: var(--radius);
+  padding: var(--sp-6); color: var(--tx); margin: var(--sp-4) 0;
+}
+.state-card p { margin: 0 0 var(--sp-3); }
+.retry {
+  background: var(--accent-bg); color: var(--accent); border: 1px solid var(--accent-dim);
+  border-radius: var(--radius); padding: 6px 18px; cursor: pointer; font-size: var(--fs-sm);
+  transition: background-color var(--t-med) var(--ease), transform var(--t-fast) var(--ease);
+}
+.retry:hover { background: var(--accent-soft); }
+.retry:active { background: var(--accent-soft); transform: scale(.98); }
+.retry:disabled { opacity: .45; cursor: default; }
 .foot-note { font-size: var(--fs-xs); margin: var(--sp-3) 0 0; }
 
 @media (max-width: 720px) {
   .acc-grid { grid-template-columns: 1fr; }
+  /* 窄屏收窄表格横向内距（10→6px）：6 列共让出 ≈48px 给名称列（视觉验收 V3），
+     390px 下弹名基本单行完整。:not(.expander) 保住展开行 td 的 padding:0——
+     本条特异性 (0,2,2) 高于 .expander td (0,1,1)，与源序无关地不误伤面板贴边 */
+  .tbl th, .tbl tr:not(.expander) td { padding-left: 6px; padding-right: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   tr.expander .exp-clip { transition: none; }
-  .t-btn, .reset { transition: none; }
+  .t-btn, .reset, .retry { transition: none; }
+  .retry:active { transform: none; }
 }
 </style>

@@ -104,8 +104,18 @@ defineEmits(['toggle'])
   transition: grid-template-rows var(--t-panel) var(--ease);
 }
 .col.open .col-body { grid-template-rows: 1fr; }
-.col-inner { overflow: hidden; }
+/* 裁剪 + 可见性双保险：仅 overflow 裁剪时内容仍在可访问性树里——收起后读屏器照读、
+   键盘还能 Tab 进不可见内容（AmmoTable 现价按钮 / BalanceLog 重试按钮是活的），与
+   头部 aria-expanded=false 矛盾。visibility 参与过渡时按 visible 插值：展开即时可见、
+   收起等 0fr 动画播完才隐藏，动画观感不变；时长对齐 .col-body 的高度动画 */
+.col-inner {
+  overflow: hidden;
+  visibility: hidden;
+  transition: visibility var(--t-panel) var(--ease);
+}
+.col.open .col-inner { visibility: visible; }
+/* RM 下折叠瞬开瞬合：.col-inner 的可见性过渡一并关掉，随 0fr/1fr 瞬时切换 */
 @media (prefers-reduced-motion: reduce) {
-  .col-head, .chev, .col-body, .col { transition: none; }
+  .col-head, .chev, .col-body, .col-inner, .col { transition: none; }
 }
 </style>

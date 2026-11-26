@@ -13,6 +13,9 @@
      ⑥ buildPredictionItems
      ⑦ runTradehouseCycle（注入桩 + 临时目录）：三份快照落盘、预测失败降级
         null、战备差价失败保留旧档、指数历史落盘与同版本不重复追加
+     ⑧ 条数门槛：items 缺失（形状漂移 / 维护期形态）→ 默认门槛整轮上抛，三份
+        旧档不被覆盖；战备差价条数不足 → 走降级保留旧档（管线用例以
+        minItems/minLoadoutItems:0 关闭门槛，专测落盘不受真实规模牵制）
    全部通过 exit 0；失败写 stderr 后 exit 1。
    用法：node server/market/tradehouse-selftest.mjs
    ============================================================ */
@@ -34,6 +37,8 @@ import {
   buildPredictionItems,
   runTradehouseCycle,
   HISTORY_CAP,
+  TRADEHOUSE_MIN_ITEMS,
+  LOADOUT_MIN_ITEMS,
   MARKET_ORDER,
 } from './tradehouse.mjs'
 
@@ -241,7 +246,7 @@ function stubs({ thOk = true, predOk = true, loOk = true } = {}) {
 check('runTradehouseCycle：三份快照落盘 + 指数历史', async () => {
   const dir = await tempDirs()
   try {
-    const r = await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs(), now: '2026-11-05T06:30:00.000Z' })
+    const r = await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs(), now: '2026-11-05T06:30:00.000Z', minItems: 0, minLoadoutItems: 0 })
     assert(r.version === '202611051402' && r.total === 2, JSON.stringify(r))
     assert(r.indexAll != null && r.loadoutTotal === 1, '指数与差价')
     const th = JSON.parse(await readFile(path.join(dir, 'public', 'market', 'tradehouse.json'), 'utf8'))
@@ -252,7 +257,7 @@ check('runTradehouseCycle：三份快照落盘 + 指数历史', async () => {
     const lo = JSON.parse(await readFile(path.join(dir, 'public', 'market', 'loadout.json'), 'utf8'))
     assert(lo.items[0].diff === 50, 'loadout.json')
     // 同版本二轮：历史不重复追加
-    await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs(), now: '2026-11-05T06:40:00.000Z' })
+    await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs(), now: '2026-11-05T06:40:00.000Z', minItems: 0, minLoadoutItems: 0 })
     const idx2 = JSON.parse(await readFile(path.join(dir, 'public', 'market', 'index.json'), 'utf8'))
     assert(idx2.history.length === 1, `同版本历史应去重，got ${idx2.history.length}`)
   } finally {
@@ -263,7 +268,7 @@ check('runTradehouseCycle：三份快照落盘 + 指数历史', async () => {
 check('runTradehouseCycle：预测 / 战备差价失败降级，主产物不受阻', async () => {
   const dir = await tempDirs()
   try {
-    const r = await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs({ predOk: false, loOk: false }), now: '2026-11-05T06:30:00.000Z' })
+    const r = await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs({ predOk: false, loOk: false }), now: '2026-11-05T06:30:00.000Z', minItems: 0, minLoadoutItems: 0 })
     assert(r.version === '202611051402' && r.loadoutTotal === null, JSON.stringify(r))
     const idx = JSON.parse(await readFile(path.join(dir, 'public', 'market', 'index.json'), 'utf8'))
     assert(idx.prediction === null, '预测应降级 null')
@@ -287,6 +292,43 @@ check('runTradehouseCycle：交易行主源失败 → 整轮抛出（不写半�
     threw = true
   }
   assert(threw, '主源失败应上抛')
+})
+
+check('runTradehouseCycle：items 缺失（形状漂移 / 维护期形态）→ 门槛整轮上抛，三份旧档不被覆盖', async () => {
+  const dir = await tempDirs()
+  try {
+    // 先用关闭门槛的注入落一份正常旧档
+    await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs(), now: '2026-11-05T06:30:00.000Z', minItems: 0, minLoadoutItems: 0 })
+    const paths = ['tradehouse', 'index', 'loadout'].map((n) => path.join(dir, 'public', 'market', `${n}.json`))
+    const before = await Promise.all(paths.map((p) => readFile(p, 'utf8')))
+    const s = stubs()
+    let threw = false
+    try {
+      // 上游形状漂移形态：200 + JSON 但 items 缺失（buildTradehouseSnapshot 规整为空数组）
+      await runTradehouseCycle({ webDir: dir, rootDir: dir, now: '2026-11-05T06:40:00.000Z', fetchWire: () => ({ status: 'ok' }), fetchJson: s.fetchJson })
+    } catch {
+      threw = true
+    }
+    assert(threw, `条数不足默认门槛（${TRADEHOUSE_MIN_ITEMS}）应整轮上抛（不写盘不广播）`)
+    const after = await Promise.all(paths.map((p) => readFile(p, 'utf8')))
+    assert(after.every((t, i) => t === before[i]), '三份旧档都不应被残缺快照覆盖（index history 也不追加空点）')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+check('runTradehouseCycle：战备差价条数 < LOADOUT_MIN_ITEMS → 走降级保留旧档', async () => {
+  const dir = await tempDirs()
+  try {
+    await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs(), now: '2026-11-05T06:30:00.000Z', minItems: 0, minLoadoutItems: 0 })
+    const loPath = path.join(dir, 'public', 'market', 'loadout.json')
+    const before = await readFile(loPath, 'utf8')
+    const r = await runTradehouseCycle({ webDir: dir, rootDir: dir, ...stubs(), now: '2026-11-05T06:40:00.000Z', minItems: 0, minLoadoutItems: 50 })
+    assert(r.loadoutTotal === null, `条数不足应走降级（loadoutTotal=null），got ${r.loadoutTotal}`)
+    assert(await readFile(loPath, 'utf8') === before, 'loadout.json 旧档不应被残缺快照覆盖')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 /* ---------- 跑测 ---------- */

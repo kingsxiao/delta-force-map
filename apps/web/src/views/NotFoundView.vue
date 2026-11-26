@@ -49,7 +49,10 @@ onBeforeUnmount(() => { document.title = prevTitle })
 </template>
 
 <style scoped>
-.nf { padding: var(--sp-8) 0 var(--sp-7); }
+/* 只声明上下页距、不碰左右缘：三值简写会把 padding-left/right 置 0，scoped 特异性
+   (0,2,0) 盖过 .wrap 的页缘留白（28px / 窄屏 16px），卡片虚线框会贴死屏幕两缘——
+   与其余页根只用长声明写 padding-top/bottom 的写法同构 */
+.nf { padding-top: var(--sp-8); padding-bottom: var(--sp-7); }
 .nf-card {
   background: var(--card);
   /* 虚线用 --line2 画在 --bg 上对比度仅约 1.25:1，轮廓几乎不可见、卡片失去结构感；

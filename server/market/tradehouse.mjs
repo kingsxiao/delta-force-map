@@ -47,6 +47,14 @@ export const MARKET_ORDER = ['ammo', 'acc', 'gun', 'props', 'protect']
 export const MARKET_LABELS = { ammo: '子弹', acc: '配件', gun: '枪械', props: '物品', protect: '防具' }
 /** 指数历史封顶（10 分钟一轮 ≈ 120 点/天，720 点 ≈ 6 天；页内图表取 7 天内实际点数） */
 export const HISTORY_CAP = 720
+/** 全量快照条数门槛（2026-11-05 实测 1753 件，留一倍余量）：上游维护期返回
+ *  200+JSON（明文直通分支原样放行）或形状漂移改名时，items 缺失会被规整成
+ *  空数组——空/残缺快照不许整包覆盖 tradehouse.json / index.json 清空全览页。
+ *  门槛在轮次层判（runTradehouseCycle），build*Snapshot 保持纯函数；口径对齐
+ *  kkrb AMMO_MIN_ITEMS / secrets KNOWN_MAP_COUNT 先例 */
+export const TRADEHOUSE_MIN_ITEMS = 1000
+/** 战备值差价条数门槛（实测 100 项）：不足按失败降级，保留盘上旧档 */
+export const LOADOUT_MIN_ITEMS = 50
 
 /* ---------- 传输解码（纯函数，selftest 覆盖） ---------- */
 
@@ -308,16 +316,29 @@ async function readHistory(rootDir) {
 /**
  * 抓一轮：三个上游各自隔离——交易行是主产物（失败整轮抛出），战备差价 /
  * 预测失败降级为 null（快照对应字段缺失，页面如实显示「暂无」，不阻塞主链路）。
- * @param {{webDir?:string, rootDir?:string, fetchJson?:Function, fetchWire?:Function, now?:string}} opts
+ * @param {{webDir?:string, rootDir?:string, fetchJson?:Function, fetchWire?:Function,
+ *   now?:string, minItems?:number, minLoadoutItems?:number}} opts
+ *   minItems / minLoadoutItems：条数门槛可注入（selftest 小桩绕开真实规模），
+ *   默认即上面的 TRADEHOUSE_MIN_ITEMS / LOADOUT_MIN_ITEMS
  * @returns {Promise<{version:string, total:number, indexAll:number|null, loadoutTotal:number|null}>}
  */
-export async function runTradehouseCycle({ webDir, rootDir, fetchJson = getJson, fetchWire = fetchTradehouseRaw, now } = {}) {
+export async function runTradehouseCycle({
+  webDir, rootDir, fetchJson = getJson, fetchWire = fetchTradehouseRaw, now,
+  minItems = TRADEHOUSE_MIN_ITEMS,
+  minLoadoutItems = LOADOUT_MIN_ITEMS,
+} = {}) {
   const dir = webDir || process.cwd()
   const dataDir = rootDir || dir
   const fetchedAt = now ? new Date(now).toISOString() : new Date().toISOString()
 
   const raw = await fetchWire()
   const snap = buildTradehouseSnapshot(raw, { fetchedAt })
+  // 条数门槛（secrets 先例）：残缺快照整轮上抛，不写盘不广播，盘上旧档自然
+  // 保留（CLI / server.mjs 循环的 catch 已有日志兜底）；判在指数历史追加之前，
+  // 空轮的 levels 全 null 版本点也不会进 history
+  if (snap.stats.total < minItems) {
+    throw new Error(`交易行快照条数 ${snap.stats.total} < 门槛 ${minItems}（上游形状异常或维护期？）`)
+  }
   const { all, markets } = buildIndexMarkets(snap.items)
 
   // 指数历史：本服务自积累（首次部署从零开始，页内如实标注起算时点）。
@@ -355,6 +376,10 @@ export async function runTradehouseCycle({ webDir, rootDir, fetchJson = getJson,
   let loadoutTotal = null
   try {
     const lo = buildLoadoutSnapshot(await fetchJson(PREPAREDNESS_URL), { fetchedAt })
+    // 条数不足视为上游残缺：抛错落入下方 catch，与 fetch 失败同语义保留旧档
+    if (lo.stats.total < minLoadoutItems) {
+      throw new Error(`战备差价条数 ${lo.stats.total} < 门槛 ${minLoadoutItems}`)
+    }
     await writeSnapshotPair(dir, path.join('market', 'loadout.json'), JSON.stringify(lo))
     loadoutTotal = lo.stats.total
   } catch {

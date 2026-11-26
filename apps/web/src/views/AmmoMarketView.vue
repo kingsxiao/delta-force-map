@@ -136,9 +136,12 @@ function onStateRootEnter() {
   mountCtlRO()
 }
 
-/* 横滑渐隐提示：仅容器真溢出（can-scroll）且未滑到底（!at-end）时显示 */
+/* 横滑/纵滚渐隐提示：仅容器对应轴真溢出（can-scroll / v-can-scroll）且该轴
+   未到底（!at-end / !v-at-end）时显示 */
 const tblCanScroll = ref(false)
 const tblAtEnd = ref(false)
+const tblVCanScroll = ref(false)
+const tblVAtEnd = ref(false)
 function syncTblFade() {
   const el = tblRef.value
   if (!el) return
@@ -147,6 +150,10 @@ function syncTblFade() {
   const noRows = !filtered.value.length
   tblCanScroll.value = !noRows && el.scrollWidth > el.clientWidth + 2
   tblAtEnd.value = el.scrollLeft + el.clientWidth >= el.scrollWidth - 2
+  /* 纵向同口径（±2px 防亚像素抖动）：max-height 封顶的内滚容器在行展开等超高
+     内容出现时，折叠线以下的行会沉入内部滚动，没有可感提示第一眼如同行丢失 */
+  tblVCanScroll.value = el.scrollHeight > el.clientHeight + 2
+  tblVAtEnd.value = el.scrollTop + el.clientHeight >= el.scrollHeight - 2
 }
 
 /* ---------- 数据时效（fetchedAt 距今分钟数；分钟钟每 60s 走一格，长开页面状态也诚实。
@@ -504,6 +511,10 @@ const toggle = (name) => {
   if (isNarrow.value) { goToItem(name); return }
   expanded.value = expanded.value === name ? null : name
   if (expanded.value) scrollToExpander('nearest')
+  /* 展开/收起都会改 scrollHeight（纵向溢出出现/消失），但不触发 scroll 事件——
+     scrollIntoView 'nearest' 在面板本已可见时也不滚，渐隐标志会停在旧值；
+     等铺开动画收尾再同步（时序同 scrollToExpander 的 260ms 口径） */
+  setTimeout(syncTblFade, reduceMotion() ? 0 : 260)
 }
 const scrollToExpander = (block) => {
   nextTick(() => {
@@ -887,7 +898,7 @@ onUnmounted(() => {
 
             <div
               ref="tblRef" class="tbl-scroll"
-              :class="{ 'can-scroll': tblCanScroll, 'at-end': tblAtEnd }"
+              :class="{ 'can-scroll': tblCanScroll, 'at-end': tblAtEnd, 'v-can-scroll': tblVCanScroll, 'v-at-end': tblVAtEnd }"
               @scroll="syncTblFade"
             >
               <table class="tbl">
@@ -1426,6 +1437,25 @@ onUnmounted(() => {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
 }
+/* 底缘渐隐：纵向溢出且未滚到底时出现（类驱动口径同横渐隐）。max-height 封顶
+   的内滚容器在行展开后会把折叠线以下的行沉入内部滚动，横向渐隐感知不到纵向，
+   无提示时第一眼如同行丢失；mask 挂容器本身（相对视口缘、不随内容滚，理由
+   同上横渐隐），滚到底即摘除 */
+.tbl-scroll.v-can-scroll:not(.v-at-end) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+/* 横纵同时溢出：两层渐隐取交集——mask 多层默认 add（alpha 取并），另一层的
+   实底区（alpha 1）会把渐隐缘盖回实底；intersect 让两缘各自渐隐、角落正常叠加
+   （legacy WebKit 走 -webkit-mask-composite: source-in，语义同为相交） */
+.tbl-scroll.can-scroll:not(.at-end).v-can-scroll:not(.v-at-end) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent),
+    linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent),
+    linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-composite: intersect;
+}
 
 /* 移动端：控制条全量换行高达 280px+，吸顶会占视口 1/3——取消吸顶还原为常规块
    （去掉 sticky-bar 的实底/边框/阴影）；表容器按视口净高封顶，表头 sticky
@@ -1529,6 +1559,14 @@ onUnmounted(() => {
   /* 同步收窄走势图与分位条补偿列宽，缩短横滑距离（比例不变仅等比缩小） */
   .tbl .spark { width: 100px; height: 23px; }
   .rank-bar { width: 72px; }
+  /* 首屏三列（弹种/当前价/24h）完整收进容器：页缘水槽后容器仅 ~358px，默认
+     td 左右 10px 列距下长弹名行把 24h 涨跌幅推出右缘，「-4.0%」尾段整体落到
+     overflow 之外被裁成暗残字「-4」（36px 渐隐带只覆盖可视框内，救不回整段
+     数字，读起来像渲染 bug 而非「可横滑」）。td/th 左右压到 6/8 + 弹名降半档
+     字阶（fs-sm→fs-xs），三列 ~350px 收进容器，24h 全值首屏可读；预赚/分位/
+     走势仍借横滑（右缘渐隐提示在），滑距顺带缩短 ~50px */
+  .tbl th, .tbl td { padding-left: 6px; padding-right: 8px; }
+  .a-name { font-size: var(--fs-xs); }
 }
 
 /* 信号徽章（.sig 家族）收编 base.css：与雷达页/详情页共用（观望降噪口径在彼处） */
@@ -1616,6 +1654,10 @@ onUnmounted(() => {
   .exp-pad { padding-top: 12px; }
   .exp-actions { position: static; margin: 0 0 10px; max-width: calc(100vw - 56px); }
   .expander .pchart, .expander :deep(.note) { max-width: calc(100vw - 56px); }
+  /* 闪变箭头钉在 td 右 padding 区（上方基础 @right:1px 占 1–9px 需 10px 右距）——
+     首屏三列收容器后 td 右距收 8px，这里同特异性靠源序覆盖改贴 @right:0
+     （占 0–8px ≤ 右距），箭头与价格文字右缘（6px）保持零重叠 */
+  .price-cell.up::after, .price-cell.down::after { right: 0; }
 }
 
 .method {
@@ -1653,6 +1695,19 @@ onUnmounted(() => {
   /* 错误态重试 / 空筛清除（视觉高 ~27px）：同法补到 ~47px；两键相距远，无叠区 */
   .retry, .empty-clear { position: relative; }
   .retry::before, .empty-clear::before { content: ""; position: absolute; inset: -10px -8px; }
+}
+
+/* 鼠标档（pointer: fine）也给 ⚠ 补命中垫层：此前仅触屏有垫层，桌面命中区只有
+   ~9×13px，点它附近偏 1px 落到 td 就冒泡成展开行。上下 10px 比触屏档（14px）
+   收窄——桌面行高 ~40px，命中 ~33px 不跨行劫持相邻行的展开点击；垫层 10px
+   时 ⚠ 字符实宽 ~7px、命中宽 23px 仍不足 24px 最小命中口径，故左向垫层补足
+   到 16px/−14px（基础样式的左 padding 2px 是 ⚠ 与数字的既有间隙，垫层扩法
+   会把它一起吃掉——⚠ 将左移 ~1.4px 紧贴数字，故 padding-left 比负 margin
+   再多 2px 补回）、命中宽 ~33px 出榜。右扩 10px 全落在 td 自身 10px padding
+   空白区（base.css .tbl td），到相邻列还有 10px 缓冲不叠。padding+负 margin
+   相互抵消，视觉几何零变化（实测 ⚠ 字符 x/y 与数字间隙均回到改动前取值） */
+@media (pointer: fine) {
+  .off-warn { padding: 10px 10px 10px 16px; margin: -10px -10px -10px -14px; }
 }
 
 /* 本页全部微交互过渡的 reduced-motion 关闭（live-dot 脉冲另有独立规则；

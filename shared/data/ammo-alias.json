@@ -97,6 +97,11 @@
    "market": "5.45x39mm BS"
   },
   {
+   "cal": "545",
+   "ammo": "SPALL",
+   "market": "5.45x39mm SPALL"
+  },
+  {
    "cal": "556",
    "ammo": "M855",
    "market": "5.56x45mm M855"
@@ -110,6 +115,11 @@
    "cal": "556",
    "ammo": "M995",
    "market": "5.56x45mm M995"
+  },
+  {
+   "cal": "556",
+   "ammo": "CINDER",
+   "market": "5.56x45mm CINDER"
   },
   {
    "cal": "58",
@@ -242,11 +252,6 @@
    "market": "12 Gauge独头 FTX"
   },
   {
-   "cal": "12ga",
-   "ammo": "DART",
-   "market": "12 Gauge DART"
-  },
-  {
    "cal": "50ae",
    "ammo": "JHP",
    "market": ".50 AE JHP"
@@ -307,18 +312,6 @@
   },
   {
    "market": "7.62 x 51mm LS",
-   "reason": "noTtkAmmo"
-  },
-  {
-   "market": "4.6 x 30mm AP ST",
-   "reason": "noTtkAmmo"
-  },
-  {
-   "market": "4.6 x 30mm FMJ ST",
-   "reason": "noTtkAmmo"
-  },
-  {
-   "market": "4.6 x 30mm CT",
    "reason": "noTtkAmmo"
   },
   {

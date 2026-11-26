@@ -48,6 +48,13 @@ const updatedLabel = computed(() => {
   return v.length === 12 ? `${v.slice(4, 6)}-${v.slice(6, 8)} ${v.slice(8, 10)}:${v.slice(10, 12)}` : ''
 })
 
+/* 指数起算时点：historySince 与 version 同为 12 位版本串，同口径格式化，
+   裸抛「202611051324」用户读不懂 */
+const historySinceLabel = computed(() => {
+  const v = String(market.value?.historySince || '')
+  return v.length === 12 ? `${v.slice(4, 6)}-${v.slice(6, 8)} ${v.slice(8, 10)}:${v.slice(10, 12)}` : ''
+})
+
 /* 子市场查看：选中大市场 → 其 subs 表格（数据就绪 / 选中项消失时落到第一个） */
 const activeMarket = ref('')
 watch(items, (list) => {
@@ -76,7 +83,7 @@ onBeforeUnmount(() => {
     <header class="compact-head">
       <h1>市场指数</h1>
       <p v-if="market" class="meta" :title="`数据版本 ${market.version} · 口径 ${market.anchor}`">
-        全市场 {{ market.stats.priced }} 件有价 · 更新于 {{ updatedLabel }} · 指数自 {{ market.historySince ?? '—' }} 起算
+        全市场 {{ market.stats.priced }} 件有价 · 更新于 {{ updatedLabel }} · 指数自 {{ historySinceLabel || '—' }} 起算
       </p>
     </header>
 
@@ -128,6 +135,7 @@ onBeforeUnmount(() => {
             v-for="m in items" :key="m.id"
             class="mk-card" type="button"
             :class="{ on: activeMarket === m.id }"
+            :aria-pressed="String(activeMarket === m.id)"
             @click="activeMarket = m.id"
           >
             <span class="mk-head">
@@ -192,12 +200,41 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* ---- 口径说明 / 篮子胶囊 / 空错态卡（全站惯例类名，本视图 scoped 自带一份：
+   全局仅 base.css/motion.css，不补则重试按钮落回浏览器默认浅底样式，
+   与深色基调断裂；取值对齐 AmmoMarketView/CraftView 同名类） ---- */
+.state-tip { color: var(--dim); font-size: var(--fs-md); padding: var(--sp-6) 0; }
+.state-tip code { font-family: var(--mono); color: var(--accent); }
+/* hero 题头右侧「篮子 N 件」：mono 微字胶囊（同 CraftView .tag 口径） */
+.tag {
+  font-family: var(--mono); font-size: var(--fs-micro); color: var(--dim);
+  border: 1px solid var(--line2); border-radius: var(--radius-pill);
+  padding: 2px 9px; letter-spacing: .06em;
+}
+.state-card {
+  background: var(--card); border: 1px dashed var(--line2); border-radius: var(--radius);
+  padding: var(--sp-6); color: var(--tx); margin: var(--sp-4) 0;
+}
+.state-card .dim { color: var(--faint); font-size: var(--fs-sm); }
+/* 重试按钮：accent 底 + 描边，hover 提底、按下 scale(.98)、禁用降透明防连点 */
+.retry {
+  background: var(--accent-bg); color: var(--accent); border: 1px solid var(--accent-dim);
+  border-radius: var(--radius); padding: 6px 18px; cursor: pointer; font-size: var(--fs-sm);
+  transition: background-color var(--t-med) var(--ease), transform var(--t-fast) var(--ease);
+}
+.retry:hover { background: var(--accent-soft); }
+.retry:active { transform: scale(.98); }
+.retry:disabled { opacity: .45; cursor: default; }
+/* 宽表护栏：当前 4 列恰好填满容器，未来加列/长名时横向滚动收在表容器内，
+   不再把整页撑出横向滚动 */
+.tbl-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
 .hero { margin-bottom: var(--sp-5); }
 .hero-top { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-2); }
 .hero-kicker { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--dim); letter-spacing: .08em; }
 .hero-diamond { width: 7px; height: 7px; background: var(--accent); transform: rotate(45deg); }
 .all-row { display: grid; grid-template-columns: 220px 1fr; gap: var(--sp-5); align-items: center; }
-.all-level { margin: 0; font-family: var(--mono); font-size: 44px; font-weight: 700; color: var(--tx-strong); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.all-level { margin: 0; font-family: var(--mono); font-size: var(--fs-hero); font-weight: 700; color: var(--tx-strong); line-height: 1.1; font-variant-numeric: tabular-nums; }
 .all-chg { margin: 4px 0 0; font-family: var(--mono); font-size: var(--fs-lg); font-weight: 700; }
 .all-chg-cap { font-size: var(--fs-2xs); color: var(--faint); letter-spacing: .1em; }
 .up { color: var(--ok); }
@@ -242,6 +279,15 @@ onBeforeUnmount(() => {
 @media (max-width: 720px) {
   .all-row { grid-template-columns: 1fr; }
   .all-chart { min-width: 0; }
+}
+/* 窄屏（--bp-mobile 680px）市场卡强制双列：auto-fill 的 minmax(180px,1fr) 在
+   390px 视口内容列（358px）下排不进两列（2×180+12=372>358），五大卡塌成单列、
+   涨跌幅与迷你曲线被推到整行两端；双列后卡内净宽 ~141px 装不下「涨跌幅+96px
+   曲线」，让迷你曲线流式收缩（viewBox 等比缩放）兜底。681–720px 不覆盖——
+   该区间 auto-fill 已能排 3 列，无单列塌缩 */
+@media (max-width: 680px) {
+  .mk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mk-foot :deep(svg.spark) { width: 100%; max-width: 96px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mk-card { transition: none; }

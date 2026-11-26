@@ -39,9 +39,15 @@ const argv = process.argv.slice(2)
 const flag = (name) => argv.includes(`--${name}`)
 const opt = (name, dflt) => {
   const i = argv.indexOf(`--${name}`)
-  return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? Number(argv[i + 1]) : dflt
+  if (!(i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--'))) return dflt
+  // 非数字回落默认：NaN 会穿透 Math.max(1,NaN)=NaN，setTimeout(NaN) 被 Node
+  // 按 1ms 立即触发，抓取循环退化为请求洪泛
+  const n = Number(argv[i + 1])
+  return Number.isFinite(n) ? n : dflt
 }
-const INTERVAL_MIN = opt('interval', 10)
+// 钳 [1, 35791] 分钟：setTimeout 上限 2^31-1 ms（≈596h），超出同样按 1ms
+// 立即触发（口径同 server.mjs 的 anchorHours / toMinutes）
+const INTERVAL_MIN = Math.min(35791, Math.max(1, opt('interval', 10)))
 const ONCE = flag('once')
 const NO_NOTIFY = flag('no-notify')
 

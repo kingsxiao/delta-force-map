@@ -8,16 +8,23 @@
      ③ buildCraftSnapshot：不可见配方过滤、stats 三计数、places 展示序
      ④ deriveCraftVersion：产出 last_update 最大值 → 12 位版本；全缺失回退
         抓取时刻（北京墙钟）
+     ⑤ runCraftCycle（fetchRaw 注桩 + 临时 webDir）：recipes 缺失（形状漂移 /
+        维护期形态）→ CRAFT_MIN_RECIPES 门槛上抛，盘上旧档不被覆盖
    全部通过 exit 0；失败写 stderr 后 exit 1。
    用法：node server/craft/selftest.mjs
    ============================================================ */
 import { createCipheriv, createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import {
   decodeWireSnapshot,
   buildCraftItem,
   buildCraftSnapshot,
   deriveCraftVersion,
+  runCraftCycle,
+  CRAFT_MIN_RECIPES,
   PLACE_ORDER,
 } from './snapshot.mjs'
 
@@ -188,6 +195,29 @@ check('deriveCraftVersion：多配方产出更新时间 → 取最大者', () =>
     { output: { lastUpdate: null }, materials: [] },
   ]
   assert(deriveCraftVersion(items, '2026-10-23T04:00:00.000Z') === '202610231158', '取全量最大')
+})
+
+/* ---------- 轮次门槛 ---------- */
+
+check('runCraftCycle：recipes 缺失（形状漂移 / 维护期形态）→ 门槛上抛，盘上旧档不被覆盖', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'df-craft-'))
+  try {
+    // 先用关小门槛的注入落一份正常旧档
+    await runCraftCycle({ webDir: dir, fetchRaw: () => ({ status: 'ok', recipes: [RAW_RECIPE()] }), minRecipes: 1 })
+    const pubPath = path.join(dir, 'public', 'craft', 'craft.json')
+    const before = await readFile(pubPath, 'utf8')
+    let threw = false
+    try {
+      // 上游形状漂移形态：200 + JSON 但 recipes 缺失（buildCraftSnapshot 规整为空数组）
+      await runCraftCycle({ webDir: dir, fetchRaw: () => ({ status: 'ok' }) })
+    } catch {
+      threw = true
+    }
+    assert(threw, `条数不足默认门槛（${CRAFT_MIN_RECIPES}）应上抛（不落盘、server 循环侧不广播）`)
+    assert(await readFile(pubPath, 'utf8') === before, '盘上旧档不应被空快照整包覆盖')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 /* ---------- 跑测 ---------- */

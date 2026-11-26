@@ -311,6 +311,9 @@ struct AccountView: View {
                     .disabled(!canSubmit)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    // 视觉验收：本行背景已透明，automatic 底分隔线只剩半截悬空在页底色上，读作残留的
+                    // List 线（CTA 是独立动作区、不是列表行）；上/下邻行的分隔线不受影响
+                    .listRowSeparator(.hidden)
 
                     if let errorText {
                         // §5 P2：错误行淡入淡出（纯透明度，Reduce Motion 跳过）；出现/消失由下方

@@ -47,6 +47,10 @@ const H = computed(() => Math.round(Math.min(Math.max(W.value / 3.4, 200), 340))
 /* 首尾/查值时间标签（YYYYMMDDHHmm → MM-DD HH:mm；kkrb 小时档键分钟位为 00，显示不变）。
    提到顶层供 geo 与查值读数共用（原在 geo computed 内部，查值层也要格式化） */
 const fmtTs = (ts) => `${ts.slice(4, 6)}-${ts.slice(6, 8)} ${ts.slice(8, 10)}:${ts.slice(10, 12) || '00'}`
+/* 时间戳 → 毫秒时刻（UTC 组件解墙钟串，与 fmtTs 的字段语义一一对应）：
+   x 轴时间线性定位与查值反查共用 */
+const toT = (ts) =>
+  Date.UTC(+ts.slice(0, 4), +ts.slice(4, 6) - 1, +ts.slice(6, 8), +ts.slice(8, 10), +(ts.slice(10, 12) || 0))
 
 /* 图内数字千分位：Y 轴刻度 / 分位标注 / 「现在」标注共用——原先图内裸
    Math.round 无千分位，同一价位在读数条（12,345）与图内（12345）两种写法
@@ -64,7 +68,16 @@ const geo = computed(() => {
   const span = (max - min) || 1
   const iw = w - PAD.l - PAD.r
   const ih = H.value - PAD.t - PAD.b
-  const x = (i) => PAD.l + (i / (pts.length - 1)) * iw
+  /* x 轴按时间线性定位（fixHint：按时间戳而非按序号均分）：曲线一旦缺点/补采
+     不均（旧快照真实发生过「前 11 小时占半幅宽」的轴失真），序号线性会把稀疏段
+     拉宽、密集段压扁，误导对走势节奏的判断；均匀小时线下两者逐像素一致。
+     tArr 预解析一次供定位与查值反查共用；时间零跨度（全点同刻）兜底退回序号 */
+  const tArr = pts.map(([ts]) => toT(ts))
+  const t0 = tArr[0]
+  const tSpan = tArr[tArr.length - 1] - t0
+  const x = (i) => (tSpan > 0
+    ? PAD.l + ((tArr[i] - t0) / tSpan) * iw
+    : PAD.l + (i / (pts.length - 1)) * iw)
   const y = (v) => PAD.t + ih - ((v - min) / span) * ih
   const line = pts.map(([, v], i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ')
   const lastIdx = pts.length - 1
@@ -118,12 +131,31 @@ const geo = computed(() => {
     if (alt != null) q25y = alt
   }
 
+  // 中档时间标签：取「时间中点」最近的数据点（原为序号中点——数据不均时两处
+  // 失真会互相放大：半幅宽标 11 小时）。取点而非裸算时刻：标签永远落在真实
+  // 样本上（分钟位 00，与 iOS 按天标签密度口径一致）
+  const tMid = t0 + tSpan / 2
+  let midIdx = 0
+  let best = Infinity
+  for (let k = 0; k < tArr.length; k++) {
+    const d = Math.abs(tArr[k] - tMid)
+    if (d < best) { best = d; midIdx = k }
+  }
+
   return {
-    line, min, max, y, x, ih, iw, q75y, q25y, offy, cur, pts,
+    line, min, max, y, x, ih, iw, q75y, q25y, offy, cur, pts, t0, tSpan, tArr,
     dot: { cx: x(lastIdx), cy: lastY, r: 3.5 },
     area: `${line} L${x(lastIdx).toFixed(1)} ${PAD.t + ih} L${PAD.l} ${PAD.t + ih} Z`,
-    labels: { first: fmtTs(pts[0][0]), mid: fmtTs(pts[Math.floor(lastIdx / 2)][0]), last: fmtTs(pts[lastIdx][0]) },
-    firstX: PAD.l, midX: x(Math.floor(lastIdx / 2)), lastX: w - PAD.r,
+    labels: { first: fmtTs(pts[0][0]), mid: fmtTs(pts[midIdx][0]), last: fmtTs(pts[lastIdx][0]) },
+    firstX: PAD.l, midX: x(midIdx), lastX: w - PAD.r,
+    // 中档标签防叠印：数据不均时 mid 锚会塌向起点（真实形态——当前快照 3 档里
+    // 前两档只差 20 分钟，时间线性定位下第 2 档 ≈ first 锚 +1px），两段
+    // 「MM-DD HH:mm」叠成乱码。起点/终点是轴的语义锚必须保留，让位隐藏中档。
+    // 阈值推导：first 占 [firstX, firstX+66]（11 字 × ~6px，fs-micro 10px mono）、
+    // mid 占 [midX−33, midX+33]（middle 锚），间距 <99px 即文字交叠，取 100 含余量；
+    // 均匀 7 天数据下 midX−firstX ≈ 绘图区半宽，永不触发，各调用方零影响。
+    // 此处须用 x(midIdx) 表达式而非 midX：后者是本字面量的属性，不在作用域内
+    midHide: x(midIdx) - PAD.l < 100,
   }
 })
 
@@ -145,7 +177,18 @@ function toProbe(evt) {
   // clientX → viewBox 等比换算（max-width 封顶/容器收窄时渲染宽与 viewBox 恒同比）
   const vx = ((evt.clientX - rect.left) / rect.width) * W.value
   const n = g.pts.length
-  const i = Math.min(n - 1, Math.max(0, Math.round(((vx - PAD.l) / g.iw) * (n - 1))))
+  // x 轴是时间线性：按 vx → 时刻 → 最近样本点反查（序号换算在不均曲线上会读错
+  // 格——轴上等距两点代表的样本数不再恒等）；零跨度兜底维持旧序号换算
+  let i
+  if (g.tSpan > 0) {
+    const t = g.t0 + Math.min(1, Math.max(0, (vx - PAD.l) / g.iw)) * g.tSpan
+    let lo = 0
+    let hi = n - 1
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (g.tArr[m] < t) lo = m; else hi = m }
+    i = t - g.tArr[lo] <= g.tArr[hi] - t ? lo : hi
+  } else {
+    i = Math.min(n - 1, Math.max(0, Math.round(((vx - PAD.l) / g.iw) * (n - 1))))
+  }
   const [ts, v] = g.pts[i]
   probe.value = {
     x: g.x(i), y: g.y(v), ts: fmtTs(ts),
@@ -229,7 +272,7 @@ const readoutPad = computed(() =>
            「MM-DD HH:mm」无从对照；中点对齐 iOS 按天标签的密度。三个标签
            首左锚/中中锚/尾右锚，最窄 400 基准（绘图区 340）下各 ~66px 互不相撞 -->
       <text :x="geo.firstX" :y="H - 8" class="pc-tick">{{ geo.labels.first }}</text>
-      <text :x="geo.midX" :y="H - 8" class="pc-tick" text-anchor="middle">{{ geo.labels.mid }}</text>
+      <text v-if="!geo.midHide" :x="geo.midX" :y="H - 8" class="pc-tick" text-anchor="middle">{{ geo.labels.mid }}</text>
       <text :x="geo.lastX" :y="H - 8" class="pc-tick" text-anchor="end">{{ geo.labels.last }}</text>
 
       <!-- 查值十字线：纵向虚线 + 数据点强调圈；只动 opacity（位置瞬跟指针），
@@ -304,6 +347,13 @@ const readoutPad = computed(() =>
    给不承载实义数据的字段名/刻度；坐标轴刻度（.pc-tick）仍留 micro。pickY 防撞的
    ≥11px 基线间距对 11px 字仍成立（ascent ≈9px），标注左锚 PAD.l+4、绘图区
    ≥340 视图单位宽，加宽的文字不会碰到右缘「现在」标注 */
-.pc-qtxt { font-family: var(--mono); font-size: var(--fs-2xs); }
+/* 分位/均价标注加深色底衬（halo）：窄容器下曲线波动密集时青线会从标注文字上
+   压过（P75 标签挂线左端、恰在高波动区），字直接压线不可读。stroke 同色描边
+   走 paint-order 底层——宿主面阶（card2）处隐形、压线处遮线护字，宽窄屏同一
+   份行为；3px ≈ 半个字重，不侵邻行标注（pickY 已保证基线间距 ≥11px） */
+.pc-qtxt {
+  font-family: var(--mono); font-size: var(--fs-2xs);
+  paint-order: stroke; stroke: var(--card2); stroke-width: 3px; stroke-linejoin: round;
+}
 .pc-empty { color: var(--faint); font-size: var(--fs-sm); }
 </style>

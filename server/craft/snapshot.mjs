@@ -42,6 +42,12 @@ export const PLACE_LABELS = {
   tech: '技术中心',
   pharmacy: '制药台',
 }
+/** 配方条数门槛（2026-10-23 实测 230 条，留余量）：上游维护期返回 200+JSON
+ *  （明文直通分支原样放行）或形状漂移改名时，recipes 缺失会被规整成空数组
+ *  ——空/残缺快照不许整包覆盖 craft.json 清空制造页。门槛在轮次层判
+ *  （runCraftCycle），buildCraftSnapshot 保持纯函数；口径对齐 secrets
+ *  KNOWN_MAP_COUNT 先例 */
+export const CRAFT_MIN_RECIPES = 100
 
 /* ---------- 传输解码（纯函数，selftest 覆盖） ---------- */
 
@@ -186,11 +192,18 @@ export function deriveCraftVersion(items, fallbackIso = new Date().toISOString()
 /**
  * 抓一轮并落盘（public + dist 双写统一走 writeSnapshotPair）。利润估算随
  * 分钟价滚动，默认 10 分钟一轮与雷达同节奏即可；写频低，原子直写。
+ * @param {{webDir?:string, fetchRaw?:Function, minRecipes?:number}} opts
+ *   fetchRaw 可注入（selftest 不打外网）；minRecipes 默认 CRAFT_MIN_RECIPES
  * @returns {Promise<{version:string, items:Array, stats:object}>}
  */
-export async function runCraftCycle({ webDir } = {}) {
-  const raw = await fetchCraftRaw()
+export async function runCraftCycle({ webDir, fetchRaw = fetchCraftRaw, minRecipes = CRAFT_MIN_RECIPES } = {}) {
+  const raw = await fetchRaw()
   const out = buildCraftSnapshot(raw)
+  // 条数门槛（secrets 先例）：残缺快照抛错不落盘，盘上旧档自然保留，server.mjs
+  // 循环侧的 catch 只记日志、本轮不广播（selftest 经 fetchRaw 注桩覆盖）
+  if (out.stats.total < minRecipes) {
+    throw new Error(`特勤处配方条数 ${out.stats.total} < 门槛 ${minRecipes}（上游形状异常或维护期？）`)
+  }
   await writeSnapshotPair(webDir || process.cwd(), path.join('craft', 'craft.json'), JSON.stringify(out))
   return out
 }

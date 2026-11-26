@@ -166,10 +166,21 @@ public enum MarketMeta {
 
 /// 数值格式化（server/ammo/analyze.mjs fmtPrice / fmtPct 同口径，通知文案与页面共用）
 public enum Fmt {
+    /// Int 强转的安全包装：先按展示上限钳幅再 Int(exactly:) 兜哨兵——
+    /// Int(Double) 强转遇到超出 Int64 的有限数（云端台账可落盘 1e300、
+    /// 上游异常价无上限）会直接 trap 崩 App，且脏值一旦入台账就长期挂在
+    /// 渲染链上无法从 UI 移除；哨兵同 TtkEngine / AccountData 既有手法，
+    /// 再钳 ±1e15（远超任何真实哈夫币数值）挡哨兵 19 位千分位串撑爆 UI
+    @inline(__always)
+    private static func clampedInt(_ x: Double) -> Int {
+        let limit = 1e15
+        return Int(exactly: max(-limit, min(limit, x))) ?? (x > 0 ? Int.max : Int.min)
+    }
+
     /// 价格：四舍五入到整数 + 千分位（哈夫币/发）
     public static func price(_ n: Double?) -> String {
         guard let n, n.isFinite else { return "—" }
-        let v = Int(MarketMeta.jsRound(n))
+        let v = clampedInt(MarketMeta.jsRound(n))
         return grouped(v)
     }
 
@@ -190,13 +201,13 @@ public enum Fmt {
     /// 带符号整数百分比（成本回报等 roi 口径）：+27% / -13%（四舍五入取整，符号规则同 pct）
     public static func signedPctInt(_ n: Double?) -> String {
         guard let n, n.isFinite else { return "—" }
-        return (n >= 0 ? "+" : "") + "\(Int((n * 100).rounded()))%"
+        return (n >= 0 ? "+" : "") + "\(clampedInt((n * 100).rounded()))%"
     }
 
     /// 分位：0.714 → "71%"
     public static func rankPercent(_ r: Double?) -> String {
         guard let r, r.isFinite else { return "—" }
-        return "\(Int(MarketMeta.jsRound(r * 100)))%"
+        return "\(clampedInt(MarketMeta.jsRound(r * 100)))%"
     }
 
     /// 千分位整数（与 toLocaleString('zh-CN') 的整数输出一致）

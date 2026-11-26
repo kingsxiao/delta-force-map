@@ -765,13 +765,19 @@ struct AmmoRow: View {
                 }
             }
             Spacer(minLength: Theme.Space.xs)
-            // 右列权重反转（§4.1-1）：收益率/预赚在上（lead + ok——默认排序依据即扫读主角），
-            // 现价降次级（sub + tx）在下；无收益率数据（曲线不足）时现价即本行主数字、占 lead（§1.3 档位跟层级走）
+            // 右列权重反转（§4.1-1）：收益率独占 lead 行（默认排序依据即扫读主角），预赚、现价
+            // 降次级（sub + tx）各占一行；无收益率数据（曲线不足）时现价即本行主数字、占 lead
+            //（§1.3 档位跟层级走）。为什么三行而不是「预赚 收益率」拼一行或「预赚 · 现价」拼一行：
+            // 右列实得宽仅 ~62pt（scrollend 截图逐行实测，徽章 fixedSize 不可压缩 + 缩略图/走势线/
+            // 右箭头固定开销挤压），拼接串实测数据到 14 字符（-1,008 · 5,612 型）理想 ~134pt、
+            // 0.75 缩放下限仍 ~100pt，怎么放都截尾——被截的小数位恰是默认排序依据；拆行后各行
+            // 最长 7 字符（-100.0% 型），全尺寸即放下、minScale 只作极端兜底
             VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                 if let p = item.profitPerRound, item.rank != nil {
                     // minScale 直接传给每枚 Mono（T3 通道）：容器级 .minimumScaleFactor 不会
                     // 传播到子 Text（实测截断成「-851 -…」），长串必须在 Text 自身随宽缩放
-                    Mono("\(Fmt.signedPrice(p)) \(Fmt.pct(item.profitPct))", step: .lead, color: p > 0 ? Theme.ok : Theme.faint, minScale: 0.75)
+                    Mono(Fmt.pct(item.profitPct), step: .lead, color: p > 0 ? Theme.ok : Theme.faint, minScale: 0.75)
+                    Mono(Fmt.signedPrice(p), step: .sub, color: Theme.tx, minScale: 0.75)
                     Mono(Fmt.price(item.current), step: .sub, color: Theme.tx, minScale: 0.75)
                 } else {
                     Mono(Fmt.price(item.current), step: .lead, minScale: 0.75)
@@ -788,8 +794,8 @@ struct AmmoRow: View {
                 .frame(width: 56, height: 26)
         }
         .padding(.vertical, 2)
-        // 整行合并为单一朗读元素：名称 / 等级 / 信号 / 分位 / 预赚 / 现价 / 自选 一句话转述
-        // （语序对齐视觉 §4.1-1：预赚在上先读；缩略图与走势线已 accessibilityHidden，不重复聚焦）
+        // 整行合并为单一朗读元素：名称 / 等级 / 信号 / 分位 / 收益率 / 预赚 / 现价 / 自选 一句话转述
+        // （语序对齐视觉 §4.1-1：收益率在上先读；缩略图与走势线已 accessibilityHidden，不重复聚焦）
         .accessibilityElement(children: .combine)
         .accessibilityLabel(a11yLabel)
     }
@@ -801,9 +807,9 @@ struct AmmoRow: View {
         if let pen { parts.append("穿透 \(pen) 级") }
         parts.append(item.isAnomaly ? "双源异常" : item.signal.label)
         if let rank = item.rank { parts.append("7 天分位 \(Fmt.rankPercent(rank))") }
-        // 语序对齐视觉（§4.1-1）：预赚在上、现价在下
+        // 语序对齐视觉（§4.1-1）：收益率（lead）在上，预赚、现价依次在下
         if let p = item.profitPerRound, item.rank != nil {
-            parts.append("预赚 \(Fmt.signedPrice(p)) 每发（\(Fmt.pct(item.profitPct))）")
+            parts.append("收益率 \(Fmt.pct(item.profitPct))（预赚 \(Fmt.signedPrice(p)) 每发）")
         }
         if let current = item.current { parts.append("现价 \(Fmt.price(current))") }
         if starred { parts.append("已自选") }
