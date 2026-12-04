@@ -19,6 +19,7 @@ const router = createRouter({
     { path: '/secrets', name: 'secrets', component: () => import('./views/SecretsView.vue') },
     { path: '/index', name: 'index', component: () => import('./views/MarketIndexView.vue') },
     { path: '/trade', name: 'trade', component: () => import('./views/TradeHouseView.vue') },
+    { path: '/quartermaster', name: 'quartermaster', component: () => import('./views/QuartermasterView.vue') },
     { path: '/loadout', name: 'loadout', component: () => import('./views/LoadoutView.vue') },
     { path: '/paper', name: 'paper', component: () => import('./views/PaperView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },

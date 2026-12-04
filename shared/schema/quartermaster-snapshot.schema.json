@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://delta-force-map/shared/schema/quartermaster-snapshot.schema.json",
+  "title": "QuartermasterSnapshot",
+  "description": "GET /market/quartermaster.json — 军需处兑换配方快照。口径见 shared/API.md §1.8；实现 server/market/quartermaster.mjs（上游云马库 ammo-exchange，免登录明文 JSON，每页 50 条翻页拉全）。账目字段（materialCost/exchangeFee/outputValue/estimatedProfit/profitRate）为上游按交易行现价折算的成品，服务端只整形不改口径。",
+  "type": "object",
+  "required": ["version", "fetchedAt", "source", "items", "stats"],
+  "properties": {
+    "version": {
+      "description": "12 位分钟档 YYYYMMDDHHmm（北京墙钟，= 上游页级 fetchedAt；缺失回退抓取时刻）",
+      "type": "string",
+      "pattern": "^[0-9]{12}$"
+    },
+    "fetchedAt": { "type": "string", "format": "date-time" },
+    "source": { "const": "yunmaku-ammo-exchange" },
+    "stale": { "description": "上游自标的数据过期旗标，透传（页面如实提示）", "type": "boolean" },
+    "exchangeFeeRate": { "description": "上游兑换手续费率（实测 0.13）；缺失/非法 null", "type": ["number", "null"], "minimum": 0 },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/recipe" }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["total", "profitable", "missingPrice"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 1 },
+        "profitable": { "description": "estimatedProfit > 0 的配方数", "type": "integer", "minimum": 0 },
+        "missingPrice": { "description": "hasMissingPrice=true 的配方数（产出或材料缺价）", "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "recipe": {
+      "type": "object",
+      "required": ["department", "mainType", "category", "output", "outputCount", "outputValue", "exchangeFee", "materialCost", "estimatedProfit", "profitRate", "hasMissingPrice", "materials"],
+      "properties": {
+        "id": { "description": "上游配方 id；缺失 null", "type": ["integer", "null"] },
+        "department": { "description": "部门中文名（战斗/战术/后勤/医疗部门）", "type": ["string", "null"] },
+        "mainType": { "description": "产出大类中文名（子弹/枪械/枪械配件/头盔/背包/防弹衣/胸挂/药品/赛季限定子弹）", "type": ["string", "null"] },
+        "category": { "description": "大类 slug（ammo/weapon/attachment/helmet/backpack/armor/chest/medical）", "type": ["string", "null"] },
+        "output": {
+          "type": "object",
+          "required": ["objectId", "name"],
+          "properties": {
+            "objectId": { "type": "string" },
+            "name": { "type": "string", "minLength": 1 },
+            "grade": { "description": "品级 0–7；0 = 无品级，null = 上游缺失", "type": ["integer", "null"], "minimum": 0, "maximum": 7 },
+            "gradeLabel": { "description": "品级中文（普通/标准/优秀…）", "type": ["string", "null"] },
+            "pic": { "description": "官方图标 URL（playerhub.df.qq.com）", "type": ["string", "null"] },
+            "currentPrice": { "description": "产出物交易行现价（单价）", "type": ["number", "null"], "minimum": 0 }
+          }
+        },
+        "outputCount": { "description": "单次兑换产出数量", "type": "number", "minimum": 1 },
+        "outputUnitPrice": { "description": "产出单价（= currentPrice 的冗余透传）", "type": ["number", "null"], "minimum": 0 },
+        "outputValue": { "description": "产出总市价（outputUnitPrice × outputCount）", "type": ["number", "null"], "minimum": 0 },
+        "exchangeFee": { "description": "兑换手续费（按 outputValue × exchangeFeeRate）", "type": ["number", "null"], "minimum": 0 },
+        "materialCost": { "description": "材料总成本（Σ 材料市价 × 数量）", "type": ["number", "null"], "minimum": 0 },
+        "estimatedProfit": { "description": "预估净利 = outputValue − exchangeFee − materialCost；> 0 即值得兑换", "type": ["number", "null"] },
+        "profitRate": { "description": "利润率 %（estimatedProfit / materialCost × 100）；可负", "type": ["number", "null"] },
+        "hasMissingPrice": { "description": "产出或任一材料缺价（账目不可信）", "type": "boolean" },
+        "materialsCount": { "description": "上游材料种数（与 materials 数组长度可不等：无名列已剔除）", "type": ["integer", "null"], "minimum": 0 },
+        "materials": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/material" }
+        }
+      }
+    },
+    "material": {
+      "type": "object",
+      "required": ["objectId", "name", "count"],
+      "properties": {
+        "objectId": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
+        "grade": { "type": ["integer", "null"], "minimum": 0, "maximum": 7 },
+        "gradeLabel": { "type": ["string", "null"] },
+        "pic": { "type": ["string", "null"] },
+        "count": { "description": "所需数量；缺失 null", "type": ["number", "null"], "minimum": 0 },
+        "unitPrice": { "description": "材料单价；缺失 null（不冒充 0）", "type": ["number", "null"], "minimum": 0 },
+        "materialCost": { "description": "该材料小计（unitPrice × count）", "type": ["number", "null"], "minimum": 0 },
+        "hasPrice": { "description": "上游侧该材料是否有价", "type": "boolean" }
+      }
+    }
+  }
+}

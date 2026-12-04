@@ -16,6 +16,7 @@ const tabs = [
   { to: '/radar', label: '异动雷达' },
   { to: '/trade', label: '交易行' },
   { to: '/index', label: '市场指数' },
+  { to: '/quartermaster', label: '军需兑换' },
   { to: '/craft', label: '特勤处制造' },
   { to: '/loadout', label: '战备差价' },
   { to: '/paper', label: '模拟盘' },
@@ -38,6 +39,7 @@ const BASE_ENTRIES = [
   { k: 'p-radar', label: '异动雷达', hint: '页面', to: '/radar' },
   { k: 'p-trade', label: '交易行全览', hint: '页面', to: '/trade' },
   { k: 'p-index', label: '市场指数', hint: '页面', to: '/index' },
+  { k: 'p-qm', label: '军需兑换排行', hint: '页面', to: '/quartermaster' },
   { k: 'p-craft', label: '特勤处制造', hint: '页面', to: '/craft' },
   { k: 'p-loadout', label: '战备值差价', hint: '页面', to: '/loadout' },
   { k: 'p-paper', label: '子弹模拟盘', hint: '页面', to: '/paper' },
@@ -517,6 +519,77 @@ onBeforeUnmount(() => {
     -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
     mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
   }
+}
+
+/* ===== 桌面侧栏（--bp-mid 1024px，base.css 断点表「侧栏出现」档） =====
+   顶栏横条转 fixed 左栏：DOM 结构与类名不动（.site-topbar/.tabs/.tab）——
+   smoke / layout-lint 的「.site-topbar .tab === 11」断言、⌘K 面板、active
+   高亮逻辑零改动，只切布局。内容区避让（#main / .site-foot margin-left）
+   在 base.css。JS 的横向溢出逻辑（syncTabsOverflow / revealActiveTab）在
+   竖排下自然休眠：竖排 scrollWidth == clientWidth，.can-scroll 不会挂上。
+   本段必须在 .k-btn 基础规则之后：桌面段覆盖其 align-self（后者胜） */
+@media (min-width: 1024px) {
+  .site-topbar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: var(--z-header);
+    width: var(--sidebar-w);
+    border-bottom: none;
+    border-right: 1px solid var(--line);
+  }
+  .bar-inner {
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    padding: 20px 14px;
+    gap: var(--sp-5);
+  }
+  /* 品牌竖排：菱形标 + 主标一行，副标（数据工具）落第二行并对齐主标字头 */
+  .brand { flex-wrap: wrap; align-items: center; row-gap: 4px; padding-left: 2px; }
+  .brand-sub { flex-basis: 100%; transform: none; padding-left: 18px; }
+  .tabs {
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    overflow-x: visible;
+    overflow-y: auto;
+    margin-left: 0;
+    scroll-snap-type: none;
+    padding-bottom: 0;
+    /* 竖向溢出同样藏滚动条（横向条带的既有口径） */
+    scrollbar-width: none;
+  }
+  /* 横向溢出渐隐 mask 在竖排无意义：显式摘除（JS 挂 .can-scroll 的判定
+     scrollWidth>clientWidth 竖排恒假，此处只作防御性兜底） */
+  .tabs.can-scroll {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .tab {
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 10px;
+    scroll-snap-align: none;
+    border-radius: var(--radius-sm);
+  }
+  /* 指示条转竖条：贴盒左缘，scaleY 从顶部纵向展开（hover/active 的
+     transform 语义与横条档一一对应，见下方四条覆盖） */
+  .tab::after {
+    left: 0;
+    right: auto;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    height: auto;
+    transform: scaleY(0);
+    transform-origin: top center;
+  }
+  .tab:hover::after { transform: scaleY(1); opacity: .3; }
+  .tab.active::after { transform: scaleY(1); opacity: 1; }
+  .tab:active::after { opacity: .15; }
+  .tab.active:active::after { opacity: 1; }
+  /* ⌘K 钮全宽居中，成为侧栏底部动作 */
+  .k-btn { align-self: stretch; justify-content: center; }
 }
 
 /* ===== 快捷跳转面板：dialog 在 top-layer，margin 即定位（命令面板落上 1/8 处）。

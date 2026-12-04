@@ -34,8 +34,8 @@ const VIEWS = [
 ];
 const SWEEP = [360, 390, 414, 479, 480, 640, 679, 680, 819, 820, 1023, 1024, 1280, 1920];
 
-/* ---------- 页面表：就绪判定口径与 server/smoke.mjs 对齐（顶栏 10 个 tab + 离开骨架态） ---------- */
-const TABS = `document.querySelectorAll('.site-topbar .tab').length === 10`;
+/* ---------- 页面表：就绪判定口径与 server/smoke.mjs 对齐（顶栏 11 个 tab + 离开骨架态） ---------- */
+const TABS = `document.querySelectorAll('.site-topbar .tab').length === 11`;
 const HEAD = `!!document.querySelector('.wrap.page .compact-head h1')`;
 const STATE = `document.querySelectorAll('.page .state-card').length >= 1`;
 const done = (extra) => `${TABS} && !document.querySelector('.page .sk-view') && (${extra})`;
@@ -48,6 +48,7 @@ const PAGES = [
   { id: 'radar', title: '异动雷达', route: '/radar',
     ready: done(`${HEAD} && (document.querySelectorAll('.page .ctl-bar').length >= 1 || ${STATE})`) },
   { id: 'trade', title: '交易行全览', route: '/trade', ready: done(`${HEAD} && (${rows} || ${STATE})`) },
+  { id: 'quartermaster', title: '军需兑换', route: '/quartermaster', ready: done(`${HEAD} && (${rows} || ${STATE})`) },
   { id: 'index', title: '市场指数', route: '/index',
     ready: done(`${HEAD} && (document.querySelectorAll('.page .mk-card').length >= 1 || ${STATE})`) },
   { id: 'craft', title: '特勤处制造', route: '/craft',

@@ -2,9 +2,11 @@
    server.mjs — 同源部署服务：静态站 + 实时行情（node:http 零依赖）
    ------------------------------------------------------------
    一个进程五件事：定时抓上游（弹药 fast/slow 双循环 + 雷达循环 + 特勤处
-   制造循环 + 每日密码循环，均复用既有抓取器与兜底源）→ 原子写快照
+   制造循环 + 每日密码循环 + 交易行/指数/战备差价循环 + 军需处兑换配方
+   循环，均复用既有抓取器与兜底源）→ 原子写快照
    （apps/web/public 与其 dist 联动）→ SSE 推送（event:market / event:radar /
-   event:craft / event:secrets）→ 静态托管 apps/web/dist。
+   event:craft / event:secrets / event:tradehouse / event:quartermaster）→
+   静态托管 apps/web/dist。
    另挂一个日级 sidecar：官方均价锚（server/official/ammo-anchor.mjs，默认
    24h 一轮、启动 2 分钟后首跑、每轮 ≤15 请求）只拿官方均价校验 moligod
    现价并落 data/ammo/official-anchor.json——不改口径、不写快照、不广播。
@@ -42,6 +44,7 @@ import { openBarkRegistry, createBarkOutlet } from './push/bark.mjs'
 import { runRadarCycle } from './market/radar.mjs'
 import { runCraftCycle } from './craft/snapshot.mjs'
 import { runTradehouseCycle } from './market/tradehouse.mjs'
+import { runQuartermasterCycle } from './market/quartermaster.mjs'
 import { runSecretsCycle } from './secrets/secrets.mjs'
 import { runAnchorCycle } from './official/ammo-anchor.mjs'
 import { createAuthApi } from './auth/api.mjs'
@@ -95,6 +98,9 @@ export function createSiteServer({
   /** 交易行全量快照 + 指数 + 战备差价：上游 ttl 分钟级，10 分钟一轮 */
   tradehouseCycle = runTradehouseCycle,
   tradehouseMs = 10 * 60 * 1000,
+  /** 军需处兑换配方：上游分钟级重算账目，10 分钟一轮（同 tradehouse 节奏） */
+  quartermasterCycle = runQuartermasterCycle,
+  quartermasterMs = 10 * 60 * 1000,
   /** 官方均价锚 sidecar：日级只读校验；默认延迟 2 分钟首跑，离线自测在 close()
       前不会打网（selftest 不注入也安全） */
   anchorCycle = runAnchorCycle,
@@ -124,6 +130,7 @@ export function createSiteServer({
   let craftTimer = null
   let secretsTimer = null
   let tradehouseTimer = null
+  let quartermasterTimer = null
   let anchorTimer = null
   let closing = false
 
@@ -226,6 +233,31 @@ export function createSiteServer({
     await cycleTradehouse()
     if (closing) return
     tradehouseTimer = setTimeout(tradehouseLoop, tradehouseMs)
+  }
+
+  /* 军需处兑换配方循环（同雷达范式）：失败只记日志，下一轮自然补；
+     广播 quartermaster 事件（军需兑换页版本门控） */
+  async function cycleQuartermaster() {
+    try {
+      const out = await quartermasterCycle({ webDir })
+      live.broadcast('quartermaster', {
+        version: out.version,
+        total: out.total,
+        profitable: out.profitable,
+      })
+      log(`[quartermaster] version ${out.version} · 配方 ${out.total} 条 · 正利润 ${out.profitable} 条`)
+      return out
+    } catch (e) {
+      console.error(`[${new Date().toLocaleString('zh-CN')}] [quartermaster] 抓取失败：${e.message}`)
+      return null
+    }
+  }
+
+  async function quartermasterLoop() {
+    if (closing) return
+    await cycleQuartermaster()
+    if (closing) return
+    quartermasterTimer = setTimeout(quartermasterLoop, quartermasterMs)
   }
 
   /* 官方均价锚（日级 sidecar，同雷达范式）：只读校验、失败只记日志；不广播、不写快照 */
@@ -341,19 +373,21 @@ export function createSiteServer({
     clearTimeout(craftTimer)
     clearTimeout(secretsTimer)
     clearTimeout(tradehouseTimer)
+    clearTimeout(quartermasterTimer)
     clearTimeout(anchorTimer)
     await live.close()
     await new Promise((resolve) => server.close(resolve))
   }
   /** 启动序列：弹药（live.start 自带冷启动 + 双循环）与雷达 / 特勤处 / 每日密码 /
-      交易行初始轮并行；各循环失败不阻塞（catch 在各自 cycle 内），下一轮计时照常；
+      交易行 / 军需处初始轮并行；各循环失败不阻塞（catch 在各自 cycle 内），下一轮计时照常；
       官方均价锚不参与启动并行，延迟 anchorDelayMs 后首跑再按 anchorMs 循环 */
   async function start() {
-    await Promise.all([live.start(), cycleRadar(), cycleCraft(), cycleSecrets(), cycleTradehouse()])
+    await Promise.all([live.start(), cycleRadar(), cycleCraft(), cycleSecrets(), cycleTradehouse(), cycleQuartermaster()])
     radarTimer = setTimeout(radarLoop, radarMs)
     craftTimer = setTimeout(craftLoop, craftMs)
     secretsTimer = setTimeout(secretsLoop, secretsMs)
     tradehouseTimer = setTimeout(tradehouseLoop, tradehouseMs)
+    quartermasterTimer = setTimeout(quartermasterLoop, quartermasterMs)
     if (anchorCycle) anchorTimer = setTimeout(anchorLoop, anchorDelayMs)
   }
   return {
@@ -365,6 +399,7 @@ export function createSiteServer({
     triggerCraftCycle: cycleCraft,
     triggerSecretsCycle: cycleSecrets,
     triggerTradehouseCycle: cycleTradehouse,
+    triggerQuartermasterCycle: cycleQuartermaster,
     triggerAnchorCycle: cycleAnchor,
   }
 }
@@ -392,6 +427,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const secretsIntervalMin = toMinutes(argOf('secrets-interval') || process.env.SECRETS_INTERVAL_MIN || 30, 30)
   // 交易行全量 + 指数 + 战备差价：上游分钟级，默认 10 分钟一轮
   const tradehouseIntervalMin = toMinutes(argOf('tradehouse-interval') || process.env.TRADEHOUSE_INTERVAL_MIN || 10, 10)
+  // 军需处兑换配方：上游分钟级，默认 10 分钟一轮（同交易行节奏）
+  const quartermasterIntervalMin = toMinutes(argOf('quartermaster-interval') || process.env.QUARTERMASTER_INTERVAL_MIN || 10, 10)
   // 官方均价锚：--no-anchor 关闭；小时数非法回落 24，并钳在 [1, 500]——
   // setTimeout 上限 2^31-1 ms（≈596h），超出会被 Node 当 1ms 立即触发
   const noAnchor = argv.includes('--no-anchor')
@@ -418,13 +455,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     craftMs: Math.max(1, craftIntervalMin) * 60 * 1000,
     secretsMs: Math.max(1, secretsIntervalMin) * 60 * 1000,
     tradehouseMs: Math.max(1, tradehouseIntervalMin) * 60 * 1000,
+    quartermasterMs: Math.max(1, quartermasterIntervalMin) * 60 * 1000,
     anchorCycle: noAnchor ? null : runAnchorCycle,
     anchorMs: anchorHours * 60 * 60 * 1000,
     trustProxy,
   })
   site.server.listen(port, host, () => {
     log(`站点已启动：http://${host}:${port}/ · SSE /events · health /health（Ctrl+C 退出）`)
-    log(`静态目录 apps/web/dist/ · 雷达每 ${radarIntervalMin} 分钟 · 特勤处制造每 ${craftIntervalMin} 分钟 · 每日密码每 ${secretsIntervalMin} 分钟 · 交易行/指数每 ${tradehouseIntervalMin} 分钟 · 官方均价锚${noAnchor ? '关闭' : `每 ${anchorHours} 小时（启动 2 分钟后首跑）`} · 系统通知${notify ? '开启' : '关闭（--notify 可开启）'} · 上游抓取循环随服务常驻`)
+    log(`静态目录 apps/web/dist/ · 雷达每 ${radarIntervalMin} 分钟 · 特勤处制造每 ${craftIntervalMin} 分钟 · 每日密码每 ${secretsIntervalMin} 分钟 · 交易行/指数每 ${tradehouseIntervalMin} 分钟 · 军需处每 ${quartermasterIntervalMin} 分钟 · 官方均价锚${noAnchor ? '关闭' : `每 ${anchorHours} 小时（启动 2 分钟后首跑）`} · 系统通知${notify ? '开启' : '关闭（--notify 可开启）'} · 上游抓取循环随服务常驻`)
   })
   await site.start()
   const shutdown = (sig) => {

@@ -194,6 +194,12 @@ Schema：[schema/loadout-snapshot.schema.json](schema/loadout-snapshot.schema.js
 
 数据源：moligod `preparedness-valuation`（免登录明文 JSON，小时级，上游已过滤只回正差价条目，实测 100 项）。口径：`system` = 游戏内系统折算价（物品带入对局按此计战备值），`diff = system − current`（上游缺失时服务端现算）——现价低于战备折算价即「买入手赚」。顶层 `stats{total, diffSum}`；`source: "moligod-preparedness"`。数据小时级，页面轮询不吃 SSE。消费方：战备值差价页（`/#/loadout`）。
 
+### GET `/market/quartermaster.json` — 军需处兑换配方快照
+
+Schema：[schema/quartermaster-snapshot.schema.json](schema/quartermaster-snapshot.schema.json)
+
+数据源：云马库 `ammo-exchange`（免登录明文 JSON，每页 50 条翻页拉全，实测 **155 条配方**：子弹 46 / 枪械 35 / 枪械配件 15 / 头盔 14 / 背包 14 / 防弹衣 13 / 胸挂 8 / 药品 7 / 赛季限定子弹 3，`server/market/quartermaster.mjs`）。**账目字段为上游按交易行现价折算的成品，服务端只整形不改口径**：单条配方 = 产出（`output`， objectId/市价/图标）+ 材料清单（`materials[]`）+ `materialCost`（材料成本）+ `exchangeFee`（13% 手续费）vs `outputValue`（产出总市价）→ `estimatedProfit` / `profitRate`（>0 即「差价倒挂、值得兑换」）。顶层 `version`（12 位分钟档，取上游页级 fetchedAt，缺失回退抓取时刻）/ `stale`（上游过期旗标透传）/ `stats{total, profitable, missingPrice}`。条数门槛 100（实测 155）：残缺快照整轮上抛不写盘。消费方：军需兑换页（`/#/quartermaster`）。
+
 ### GET `/health` — 服务健康
 
 ```json
@@ -219,6 +225,7 @@ Schema：[schema/loadout-snapshot.schema.json](schema/loadout-snapshot.schema.js
 | `craft` | `{version, total, complete, profitable}` | 特勤处制造快照落盘后 |
 | `secrets` | `{version, total, source}` | 每日密码快照**内容变化**时（日更数据，不变轮次不广播） |
 | `tradehouse` | `{version, total, indexAll, loadoutTotal}` | 交易行全量 / 指数快照落盘后（交易行与指数两页共用版本门控；战备差价页轮询不挂此事件） |
+| `quartermaster` | `{version, total, profitable}` | 军需处兑换配方快照落盘后（军需兑换页版本门控） |
 
 **事件是轻量 ping，不带全量数据**：客户端收到后比较 `version`，版本前进才重新 GET 对应快照（复用既有数据路径，与网页端行为一致）。
 
@@ -234,6 +241,7 @@ Schema：[schema/loadout-snapshot.schema.json](schema/loadout-snapshot.schema.js
 | `kkrb-radar+moligod`（雷达双源；monitor 30min 一轮、榜单约每小时滚动） | 90 分钟 | 240 分钟 |
 | `moligod-tradehouse`（交易行全量快照；上游分钟级 ttl、阈值暂用兜底档） | 60 分钟 | 360 分钟 |
 | `moligod-preparedness`（战备值差价；上游小时级、阈值暂用兜底档） | 60 分钟 | 360 分钟 |
+| `yunmaku-ammo-exchange`（军需处兑换配方；上游分钟级、阈值暂用兜底档） | 60 分钟 | 360 分钟 |
 
 后两行是 `js/marketMeta.js staleness()` 的现状兜底（两 source 未单列分支，落 else 的 60/360）；日后若把阈值收紧为分钟级源的 10/30，须同步 `marketMeta.js` 与 iOS `MarketMeta.swift` 行为（客户端对未知 source 同样落 60/360 兜底）。
 

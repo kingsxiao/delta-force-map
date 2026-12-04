@@ -73,6 +73,17 @@
         "indexAll": { "description": "总览指数 level（可空：篮子为空）", "type": ["number", "null"] },
         "loadoutTotal": { "description": "本轮战备差价条数；null = 上游失败保留旧档", "type": ["integer", "null"], "minimum": 0 }
       }
+    },
+    {
+      "title": "quartermaster",
+      "description": "军需处兑换配方快照落盘后广播（军需兑换页版本门控）",
+      "type": "object",
+      "required": ["version", "total", "profitable"],
+      "properties": {
+        "version": { "$ref": "market-snapshot.schema.json#/$defs/versionKey" },
+        "total": { "type": "integer", "minimum": 0 },
+        "profitable": { "description": "estimatedProfit > 0 的配方数", "type": "integer", "minimum": 0 }
+      }
     }
   ]
 }

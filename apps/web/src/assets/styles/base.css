@@ -129,6 +129,8 @@
 
   /* ---- 布局 / 层级 ---- */
   --wrap: 1240px;         /* .wrap 内容最大宽 */
+  --sidebar-w: 208px;     /* 桌面侧栏宽（--bp-mid 1024px 起 SiteHeader 变左侧栏，
+                             #main / .site-foot 同步 margin-left 避让；断点表见文件头） */
   --z-header: 50;
   --z-backtop: 80;
   --z-lightbox: 100;
@@ -210,6 +212,15 @@ input { font-family: inherit; } /* 表单控件默认不吃 body 字阶，兜底
 
 /* ---- 通用布局 ---- */
 .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 28px; }
+
+/* ---- 桌面侧栏避让（--bp-mid 1024px，断点表见文件头）：SiteHeader 变 fixed
+   左侧栏后主内容与页脚整体右移让位；.wrap 的 max-width 居中随之发生在剩余
+   宽度内（内容区视觉居中）。侧栏本身 fixed 不占文档流，页面级横向溢出量测
+   （layout-lint）不受影响；BackTop 固定右下无需让位 ---- */
+@media (min-width: 1024px) {
+  #main,
+  .site-foot { margin-left: var(--sidebar-w); }
+}
 
 /* ---- 紧凑页头（子页单行式）：三段式页头（眉题/大标题/导语）在数据页首屏
    挤占竖向空间，收敛为「中标题 + 右侧元信息」一行；meta 过长时折到标题

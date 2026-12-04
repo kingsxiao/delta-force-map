@@ -33,6 +33,7 @@ const CONTRACTS = [
   { doc: 'shared/fixtures/tradehouse-sample.json', schema: 'shared/schema/tradehouse-snapshot.schema.json' },
   { doc: 'shared/fixtures/index-sample.json', schema: 'shared/schema/index-snapshot.schema.json' },
   { doc: 'shared/fixtures/loadout-sample.json', schema: 'shared/schema/loadout-snapshot.schema.json' },
+  { doc: 'shared/fixtures/quartermaster-sample.json', schema: 'shared/schema/quartermaster-snapshot.schema.json' },
   { doc: 'apps/web/public/ammo/market.json', schema: 'shared/schema/market-snapshot.schema.json' },
   { doc: 'apps/web/public/market/radar.json', schema: 'shared/schema/radar-snapshot.schema.json' },
   { doc: 'apps/web/public/craft/craft.json', schema: 'shared/schema/craft-snapshot.schema.json' },
@@ -40,6 +41,7 @@ const CONTRACTS = [
   { doc: 'apps/web/public/market/tradehouse.json', schema: 'shared/schema/tradehouse-snapshot.schema.json' },
   { doc: 'apps/web/public/market/index.json', schema: 'shared/schema/index-snapshot.schema.json' },
   { doc: 'apps/web/public/market/loadout.json', schema: 'shared/schema/loadout-snapshot.schema.json' },
+  { doc: 'apps/web/public/market/quartermaster.json', schema: 'shared/schema/quartermaster-snapshot.schema.json' },
 ]
 
 const FIXTURE_DIR = rel('shared/fixtures')

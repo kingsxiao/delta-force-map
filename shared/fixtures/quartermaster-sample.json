@@ -1,0 +1,144 @@
+{
+  "version": "202612041137",
+  "fetchedAt": "2026-12-04T03:37:25.905Z",
+  "source": "yunmaku-ammo-exchange",
+  "stale": false,
+  "exchangeFeeRate": 0.13,
+  "items": [
+    {
+      "id": 34,
+      "department": "战术部门",
+      "mainType": "子弹",
+      "category": "ammo",
+      "output": {
+        "objectId": "37250000001",
+        "name": "12 Gauge 8.5毫米鹿弹",
+        "grade": 3,
+        "gradeLabel": "优秀",
+        "pic": "https://playerhub.df.qq.com/playerhub/60004/object/gun/ammo/12-Gauge.png",
+        "currentPrice": 373
+      },
+      "outputCount": 80,
+      "outputUnitPrice": 373,
+      "outputValue": 29840,
+      "exchangeFee": 3879,
+      "materialCost": 8050,
+      "estimatedProfit": 17911,
+      "profitRate": 222.5,
+      "hasMissingPrice": false,
+      "materialsCount": 1,
+      "materials": [
+        {
+          "objectId": "15020010008",
+          "name": "原木木板",
+          "grade": 2,
+          "gradeLabel": "标准",
+          "pic": "https://playerhub.df.qq.com/playerhub/60004/object/15020010008.png",
+          "count": 2,
+          "unitPrice": 4025,
+          "materialCost": 8050,
+          "hasPrice": true
+        }
+      ]
+    },
+    {
+      "id": 77,
+      "department": "后勤部门",
+      "mainType": "胸挂",
+      "category": "chest",
+      "output": {
+        "objectId": "11070002002",
+        "name": "HK3便携胸挂",
+        "grade": 2,
+        "gradeLabel": "标准",
+        "pic": "https://playerhub.df.qq.com/playerhub/60004/object/11070002002.png",
+        "currentPrice": 3600
+      },
+      "outputCount": 1,
+      "outputUnitPrice": 3600,
+      "outputValue": 3600,
+      "exchangeFee": 468,
+      "materialCost": 3168,
+      "estimatedProfit": -36,
+      "profitRate": -1.14,
+      "hasMissingPrice": false,
+      "materialsCount": 1,
+      "materials": [
+        {
+          "objectId": "15070010009",
+          "name": "建筑图纸5号",
+          "grade": 2,
+          "gradeLabel": "标准",
+          "pic": "https://playerhub.df.qq.com/playerhub/60004/object/15070010009.png",
+          "count": 1,
+          "unitPrice": 3168,
+          "materialCost": 3168,
+          "hasPrice": true
+        }
+      ]
+    },
+    {
+      "id": 134,
+      "department": "战斗部门",
+      "mainType": "枪械",
+      "category": "weapon",
+      "output": {
+        "objectId": "18060000007",
+        "name": "SV-98狙击步枪",
+        "grade": 0,
+        "gradeLabel": "普通",
+        "pic": "https://playerhub.df.qq.com/playerhub/60004/object/18060000007.png",
+        "currentPrice": 126000
+      },
+      "outputCount": 1,
+      "outputUnitPrice": 126000,
+      "outputValue": 126000,
+      "exchangeFee": 16380,
+      "materialCost": 48186,
+      "estimatedProfit": 61434,
+      "profitRate": 127.49,
+      "hasMissingPrice": false,
+      "materialsCount": 3,
+      "materials": [
+        {
+          "objectId": "15080050077",
+          "name": "调料套组",
+          "grade": 2,
+          "gradeLabel": "标准",
+          "pic": "https://playerhub.df.qq.com/playerhub/60004/object/15080050077.png",
+          "count": 2,
+          "unitPrice": 6779,
+          "materialCost": 13558,
+          "hasPrice": true
+        },
+        {
+          "objectId": "15080050026",
+          "name": "三角洲特种部队：黑鹰坠落-战队之刃",
+          "grade": 3,
+          "gradeLabel": "优秀",
+          "pic": "https://playerhub.df.qq.com/playerhub/60004/object/15080050026.png",
+          "count": 1,
+          "unitPrice": 23902,
+          "materialCost": 23902,
+          "hasPrice": true
+        },
+        {
+          "objectId": "15080050078",
+          "name": "袋装咖啡豆",
+          "grade": 2,
+          "gradeLabel": "标准",
+          "pic": "https://playerhub.df.qq.com/playerhub/60004/object/15080050078.png",
+          "count": 2,
+          "unitPrice": 5363,
+          "materialCost": 10726,
+          "hasPrice": true
+        }
+      ]
+    }
+  ],
+  "stats": {
+    "total": 155,
+    "profitable": 33,
+    "missingPrice": 0
+  }
+}
