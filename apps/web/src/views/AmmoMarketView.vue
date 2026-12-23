@@ -680,10 +680,12 @@ onUnmounted(() => {
 
 <template>
   <div ref="pageRef" class="wrap page">
-    <!-- 页头（紧凑单行：标题降档 + 新鲜度/来源/通道短语右置，详情悬浮可见） -->
+    <!-- 页头（紧凑单行：标题降档 + 新鲜度/来源/通道短语右置，通道全文悬浮可见；推送断开从
+         「仅 title 可查」升为常驻可见小字，理由同 MarketRadarView：断开意味着数据可能滞后，
+         触屏够不着 title；on 与 connecting 是瞬时好态，不常驻占位） -->
     <header class="compact-head">
       <h1>子弹价格监控<span class="live-dot" :class="{ stale: ageMin !== null && ageMin > thresholds.staleDotMin }" aria-hidden="true"></span></h1>
-      <p v-if="market" class="meta" :title="headTip">{{ srcShort }}</p>
+      <p v-if="market" class="meta" :title="headTip">{{ srcShort }}<span v-if="liveChannel === 'down'" class="live-down">· 实时推送已断开，60s 轮询兜底</span></p>
       <!-- 浏览器通知开关（买入/卖出独立）：非安全上下文（http 部署）无 Notification 对象，置灰如实降级 -->
       <button
         class="notify-btn" :class="{ on: notifyBuyOn }" :disabled="!NOTIFY_SUPPORTED"
@@ -1108,6 +1110,8 @@ onUnmounted(() => {
 @keyframes pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
 .meta-stale { color: var(--warn); }
+/* 推送断开常驻标记（同 MarketRadarView.vue；liveText 全文仍走 title 悬浮）：warn 色轻量嵌进 mono 小字行 */
+.live-down { color: var(--warn); margin-left: 6px; }
 
 /* ---------- 浏览器通知开关（页头）：非安全上下文置灰；开=accent 点亮 ---------- */
 .notify-btn {

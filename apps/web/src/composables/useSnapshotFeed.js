@@ -5,7 +5,8 @@
    composables 抽法）：loadSeq 并发守卫 + load 四分支（404 空态 / 非 2xx
    throw / 校验失败 / ready）+ SSE 接线（hello 与具名事件同为版本门控的
    轻量 ping：版本前进才重新 GET）+ 分档轮询（off 30min / on 5min /
-   其余 60s，逐轮重排随通道状态切换）+ 回前台按变灰阈值补拉 + 卸载清理。
+   其余 60s，逐轮重排随通道状态切换；推送从 on 掉到 down 时立即切到 60s 档并补拉
+   一次）+ 回前台按变灰阈值补拉 + 卸载清理。
    页级差异以选项注入：
      emptyOn404       首载 404 视为「快照尚未生成」空态而非错误（弹药页）
      accept/onInvalid 快照合法性判定与失败处置（弹药页结构非法 → 整页
@@ -23,7 +24,7 @@
    携 If-None-Match——部署形态（server.mjs 以 fingerprint 为 ETag）内容
    未变即回 304，直接用会话快照（免掉约 400KB × 每分钟轮询的整包下发）。
    ============================================================ */
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { formatVersionLabel, staleness } from '@shared/js/marketMeta.js'
 import { liveChannelUrl, isLocalHttpHost, createLiveChannel } from '@shared/js/liveChannel.js'
 import { peekSnapshot, storeSnapshot, snapshotEtag } from './snapshotCache.js'
@@ -185,23 +186,43 @@ export function useSnapshotFeed(url, options = {}) {
      （快照约 400KB，60s 轮 ≈ 23MB/小时/标签页）；SSE 已连（on）时服务端
      ~61s 推一次，退 5 分钟级兜底（防连接假活丢更新，也不再与推送各打一半
      重复流量）；connecting/down 保持 60s 快轮（重连期间推送缺席，轮询是
-     唯一更新通道）。逐轮重排而非固定 setInterval，节奏可随通道状态切换 */
+     唯一更新通道；推送从 on 掉到 down 时不等原定时器到期，由下方 watch 立即切到
+     60s 档并补拉一次）。逐轮重排而非固定 setInterval，节奏可随通道状态切换 */
   function schedulePoll() {
     const delay = liveChannel.value === 'off' ? 30 * 60 * 1000
       : liveChannel.value === 'on' ? 5 * 60 * 1000
       : 60 * 1000
     pollTimer = setTimeout(() => {
-      // 后台标签不空耗请求（跳过的轮询由回前台补拉接住）；首载失败 / 空
-      // （market 恒 null）时轮询也重试，纯静态部署错误态可自动恢复
-      if (!document.hidden) {
-        nowTs.value = Date.now()
-        if (market.value || loadState.value === 'error' || loadState.value === 'empty') {
-          load({ silent: true, auto: true })
-        }
-      }
+      pollTick()
       schedulePoll()
     }, delay)
   }
+
+  /* ---------- 一轮轮询的动作（定时器回调与下方「推送断开的即时补拉」共用）：后台标签
+     不空耗请求，跳过的轮询由回前台补拉接住；首载失败或空（market 恒 null）时轮询也
+     重试，纯静态部署的错误态可自动恢复 ---------- */
+  function pollTick() {
+    if (document.hidden) return
+    nowTs.value = Date.now()
+    if (market.value || loadState.value === 'error' || loadState.value === 'empty') {
+      load({ silent: true, auto: true })
+    }
+  }
+
+  /* ---------- 推送从 on 掉到 down：定时器是在排定的那一刻按当时的通道状态取间隔的，
+     断开那一刻手上可能还有一个没到期的 5 分钟定时器，而断开期间轮询是唯一更新通道，
+     所以立即清掉它、按 down 档（60s）重排，并补拉一次。只处理「on 变为 down」这一种
+     转换，其他转换照旧等下一轮定时器到期时自然换档：
+     · down 与 connecting 同为 60s 档，断开期间 /health 重探每 30s 到 2min 一次，状态在
+       两者间来回切，每次都重排会不断把轮询往后推；
+     · connecting 变为 on 时不提前重排：60s 定时器照常到期轮询一次再排 5 分钟，首载
+       失败但推送正常的页面才不会把自动重试从 60s 推迟到 5 分钟 ---------- */
+  watch(liveChannel, (next, prev) => {
+    if (prev !== 'on' || next !== 'down') return
+    clearTimeout(pollTimer)
+    schedulePoll()
+    pollTick()
+  })
 
   /* ---------- 回前台补拉：后台期间轮询的可见检查会跳过拉取，切回最坏要
      等下个周期（off 档 30min）；数据龄已过变灰阈值就直接补一次，不等
