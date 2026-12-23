@@ -3,7 +3,7 @@
    数据：public/market/tradehouse.json（server/market/tradehouse.mjs 落盘，
    上游 moligod trade-house-snapshot，AES-256-GCM 公开传输编码在服务端解码）。
    全市场 ~1750 件的现价 / 昨日均价 / 7 日区间浏览：品类 segmented +
-   子品类 chips + 品级筛选 + 搜索 + 排序 + 分页（120/页，避免 1700+ 行 DOM）。
+   子品类 chips + 品级筛选 + 只看有价 + 搜索 + 排序 + 分页（120/页，避免 1700+ 行 DOM）。
    24h% = 现价 / 昨日均价 − 1（昨日均价是滚动窗口均值，作涨跌参照）。 */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import SkeletonView from '../components/SkeletonView.vue'
@@ -42,7 +42,8 @@ const SORTS = [
   { v: 'sevenLow', label: '7日低位', dir: 'asc' },
   { v: 'grade', label: '品级', dir: 'desc' },
 ]
-const state = reactive({ cat: 'all', sub: 'all', grade: 0, q: '', sort: 'current', dir: 'desc', page: 0 })
+/* grade 哨兵：-1 表示「全部」，0 专指「无品级」（快照里 0 级枪械是真实档位） */
+const state = reactive({ cat: 'all', sub: 'all', grade: -1, q: '', sort: 'current', dir: 'desc', page: 0, pricedOnly: false })
 const pageRef = ref(0)
 
 /* 子类 chip（验收 V3）：slug→中文直接取数据自带的 categoryCn——快照里它与
@@ -84,19 +85,25 @@ const sortArrow = (v) => (state.sort === v ? (state.dir === 'asc' ? '↑' : '↓
 const chgOf = (it) =>
   it.current > 0 && it.yesterdayAvg > 0 ? it.current / it.yesterdayAvg - 1 : null
 
+/* 价格哨兵：上游回的 0 与缺失同为「无价」（服务端把 0 原样落盘），排序前统一
+   归一成 null，再交给 num 的方向哨兵把无价行排到队尾，而不是当成最便宜占榜首 */
+const priceOf = (x) => (Number.isFinite(x) && x > 0 ? x : null)
+
 const filtered = computed(() => {
   let list = items.value
   if (state.cat !== 'all') list = list.filter((i) => i.category === state.cat)
   if (state.sub !== 'all') list = list.filter((i) => i.subcategory === state.sub)
-  if (state.grade) list = list.filter((i) => i.grade === state.grade)
+  if (state.grade >= 0) list = list.filter((i) => i.grade === state.grade)
+  if (state.pricedOnly) list = list.filter((i) => i.current > 0)
   const q = state.q.trim().toLowerCase()
   if (q) list = list.filter((i) => i.name.toLowerCase().includes(q) || (i.alias || '').toLowerCase().includes(q))
   const num = (x) => (Number.isFinite(x) ? x : state.dir === 'asc' ? Infinity : -Infinity)
   const m = state.dir === 'asc' ? 1 : -1
   const sorters = {
-    current: (a, b) => (num(a.current) - num(b.current)) * m,
+    current: (a, b) => (num(priceOf(a.current)) - num(priceOf(b.current))) * m,
     chg24h: (a, b) => (num(chgOf(a)) - num(chgOf(b))) * m,
-    sevenLow: (a, b) => (num(a.sevenDayLow) - num(b.sevenDayLow)) * m,
+    sevenLow: (a, b) => (num(priceOf(a.sevenDayLow)) - num(priceOf(b.sevenDayLow))) * m,
+    /* 品级排序不过 priceOf：0 级是真实档位，仍按最低值参与排序 */
     grade: (a, b) => (num(a.grade) - num(b.grade)) * m,
   }
   return [...list].sort(sorters[state.sort] || sorters.current)
@@ -113,7 +120,8 @@ function goPage(d) {
 function clearFilters() {
   state.cat = 'all'
   state.sub = 'all'
-  state.grade = 0
+  state.grade = -1
+  state.pricedOnly = false
   state.q = ''
   state.page = 0
 }
@@ -169,7 +177,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div v-else key="ready" class="state-root">
-        <!-- 筛选条：品类 segmented + 子品类 chips + 品级 + 搜索 -->
+        <!-- 筛选条：品类 segmented + 子品类 chips + 品级 + 只看有价 + 搜索 -->
         <div class="ctl-bar" role="group" aria-label="筛选">
           <div class="seg" role="tablist" aria-label="品类">
             <button
@@ -191,10 +199,12 @@ onBeforeUnmount(() => {
             <label class="grade-sel">
               品级
               <select v-model.number="state.grade" @change="state.page = 0">
-                <option :value="0">全部</option>
-                <option v-for="g in [6, 5, 4, 3, 2, 1]" :key="g" :value="g">{{ g }} 级</option>
+                <option :value="-1">全部</option>
+                <option v-for="g in [7, 6, 5, 4, 3, 2, 1]" :key="g" :value="g">{{ g }} 级</option>
+                <option :value="0">无品级</option>
               </select>
             </label>
+            <button class="chip press" :class="{ on: state.pricedOnly }" type="button" :aria-pressed="state.pricedOnly" @click="state.pricedOnly = !state.pricedOnly; state.page = 0">只看有价</button>
             <input v-model="state.q" class="search" type="search" placeholder="搜索物品名…" aria-label="搜索物品名" @input="state.page = 0">
             <span class="dim count">命中 {{ filtered.length }} 件</span>
           </div>
@@ -247,8 +257,9 @@ onBeforeUnmount(() => {
                     </span>
                   </span>
                 </td>
-                <td class="num"><span class="grade-dot" :style="{ color: gradeVar(it.grade) }">{{ it.grade ?? '—' }}</span></td>
-                <td class="num strong">{{ fmt(it.current) }}</td>
+                <td class="num"><span class="grade-dot" :style="{ color: gradeVar(it.grade) }">{{ it.grade > 0 ? it.grade : '—' }}</span></td>
+                <!-- 0 不是有效价（上游无价）：归一到 fmt 的「—」分支，与下方昨日均价、7 日低两列口径一致 -->
+                <td class="num strong">{{ fmt(it.current > 0 ? it.current : null) }}</td>
                 <!-- 0 不是有效价（无快照）：归一到 fmt 的「—」分支，与同行 24h/区间列口径拉齐（验收 V3） -->
                 <td class="num dim">{{ fmt(it.yesterdayAvg > 0 ? it.yesterdayAvg : null) }}</td>
                 <td class="num" :class="chgCls(chgOf(it))">{{ pct(chgOf(it)) }}</td>
