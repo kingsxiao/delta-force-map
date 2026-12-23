@@ -2,6 +2,7 @@
 // 数据流：登录 / 注册 → 拉云端与本地自选并集合并（AppModel 落回 FavoritesStore）
 // → 云端回写；登录状态下用户点星标 → 2s 防抖整文档回推（保留云端其他键）。
 // 登出：服务器使全部令牌失效（best-effort）→ 清本地会话；本地自选保留。
+// 带令牌的请求在发请求前记下当时的会话代数，每个 await 返回后先核对，不相等就丢弃这次响应。
 import DeltaForceCore
 import Foundation
 import Observation
@@ -18,15 +19,17 @@ enum Keychain {
         ]
     }
 
-    static func set(_ value: String, service: String, account: String) {
+    /// 只有 errSecSuccess 表示已存下，需要确认的调用点接返回值
+    @discardableResult
+    static func set(_ value: String, service: String, account: String) -> OSStatus {
         var query = baseQuery(service: service, account: account)
         let attr = SecItemCopyMatching(query as CFDictionary, nil)
         let update = [kSecValueData as String: Data(value.utf8)]
         if attr == errSecSuccess {
-            SecItemUpdate(query as CFDictionary, update as CFDictionary)
+            return SecItemUpdate(query as CFDictionary, update as CFDictionary)
         } else {
             query[kSecValueData as String] = Data(value.utf8)
-            SecItemAdd(query as CFDictionary, nil)
+            return SecItemAdd(query as CFDictionary, nil)
         }
     }
 
@@ -73,6 +76,12 @@ final class AuthStore {
     /// 会话是否已经 /me 验证（冷启动离线时先用 UserDefaults 缓存作乐观展示，
     /// 未验证期间 scenePhase 回前台可重试；adopt 即已验证）
     private var restoreVerified = false
+    /// 只存在内存里的会话代数，adopt 写入成功与 clearLocal 各加一；带令牌的请求在
+    /// 第一个 await 之前记下当时的值，每个 await 返回后先核对，不相等说明响应属于
+    /// 已经结束的旧会话，直接丢弃。不用重读 Keychain 令牌来核对，因为条目没有设置
+    /// kSecAttrAccessible，用的是默认的 WhenUnlocked，锁屏期间读 Keychain 得到空值，
+    /// 会把当前会话的有效响应误判成旧会话的响应。
+    private var sessionEpoch = 0
     private var pushTask: Task<Void, Never>?
     private var started = false
 
@@ -97,19 +106,22 @@ final class AuthStore {
 
     // MARK: - 启动恢复
 
-    /// 启动时用存量 token 调 /me 恢复会话（静默：401 只清失效令牌）。
+    /// 启动时用存量 token 调 /me 恢复会话（静默：401 只在会话没有更换时才清会话）。
     /// 网络类失败（离线冷启动）不放弃会话：回填 UserDefaults 缓存用户作乐观
     /// 展示，云同步照常排队；scenePhase 回前台由 retryRestoreIfNeeded 补拉验证。
     func restore() async {
         guard !started else { return }
         started = true
         guard let token else { return }
+        let epoch = sessionEpoch
         do {
             let me = try await client.me(token: token)
+            guard sessionEpoch == epoch else { return }
             user = me
             restoreVerified = true
             cacheUser(me)
         } catch {
+            guard sessionEpoch == epoch else { return }
             if isAuthExpired(error) {
                 clearLocal()
             } else if let cached = cachedUser() {
@@ -122,13 +134,16 @@ final class AuthStore {
     /// 返回 true = 本次调用验证成功（调用方可顺带补一次冷启动漏掉的云同步）。
     func retryRestoreIfNeeded() async -> Bool {
         guard started, !restoreVerified, let token else { return false }
+        let epoch = sessionEpoch
         do {
             let me = try await client.me(token: token)
+            guard sessionEpoch == epoch else { return false }
             user = me
             restoreVerified = true
             cacheUser(me)
             return true
         } catch {
+            guard sessionEpoch == epoch else { return false }
             if isAuthExpired(error) { clearLocal() }
             return false
         }
@@ -150,16 +165,24 @@ final class AuthStore {
 
     func login(username: String, password: String) async throws {
         let session = try await client.login(username: username, password: password)
-        adopt(session)
+        try adopt(session)
     }
 
     func register(username: String, password: String) async throws {
         let session = try await client.register(username: username, password: password)
-        adopt(session)
+        try adopt(session)
     }
 
-    private func adopt(_ session: AuthSession) {
-        token = session.token
+    private func adopt(_ session: AuthSession) throws {
+        let status = Keychain.set(session.token, service: Self.tokenService, account: Self.tokenAccount)
+        guard status == errSecSuccess else {
+            // 令牌没有写进 Keychain：会话没有变（在途请求仍属于当前会话，不改代数），
+            // 只复位云端缓存并抛错，让登录表单拿到明确提示，而不是显示一个
+            // 无法同步的假登录
+            resetCloudDoc()
+            throw APIError.server(code: "KEYCHAIN_WRITE_FAILED", message: "无法保存登录状态，请重试")
+        }
+        sessionEpoch += 1
         user = session.user
         restoreVerified = true
         cacheUser(session.user)
@@ -178,11 +201,13 @@ final class AuthStore {
     }
 
     private func clearLocal() {
+        sessionEpoch += 1
         token = nil
         user = nil
         restoreVerified = false
         UserDefaults.standard.removeObject(forKey: Self.userKey)
         resetCloudDoc()
+        syncState = .idle
     }
 
     /// 云端缓存复位：新会话 / 会话失效后，未加载状态下的上推会被门禁拦下
@@ -204,7 +229,7 @@ final class AuthStore {
         var positions: [LedgerEntry] = []
     }
 
-    /// 云端合并结果（nil = 同步失败；调用方按项落地）
+    /// 云端合并结果（nil = 同步失败或会话已更换、本次作废；调用方按项落地）
     struct MergeResult {
         var stars: [String]?
         var positions: [LedgerEntry]?
@@ -230,9 +255,11 @@ final class AuthStore {
     /// 合并结果回写云端（其他键原样保留），返回给调用方落回本地。
     func pullAndMerge(stars: [String], positions: [LedgerEntry]) async -> MergeResult {
         guard let token, user != nil else { return MergeResult(stars: nil, positions: nil) }
+        let epoch = sessionEpoch
         syncState = .syncing
         do {
             let envelope = try await client.accountData(token: token)
+            guard sessionEpoch == epoch else { return MergeResult(stars: nil, positions: nil) }
             // 规范化不过（键非法 / 超尺寸）按同步失败中止——若回退空文档继续，
             // 后续上推会以空缓存整文档覆盖，误删云端其他键
             guard let doc = normalizeAccountDoc(envelope.data) else {
@@ -247,11 +274,13 @@ final class AuthStore {
             newDoc["stars.ammo"] = .array(mergedStars.map { .string($0) })
             newDoc["ledger.ammo"] = Self.accountValue(mergedPositions)
             try await client.putAccountData(newDoc, token: token)
+            guard sessionEpoch == epoch else { return MergeResult(stars: nil, positions: nil) }
             cloudDoc = newDoc
             lastSyncAt = .now
             syncState = .ok
             return MergeResult(stars: mergedStars, positions: mergedPositions)
         } catch {
+            guard sessionEpoch == epoch else { return MergeResult(stars: nil, positions: nil) }
             if isAuthExpired(error) { clearLocal() }
             syncState = .error(message: error.localizedDescription)
             return MergeResult(stars: nil, positions: nil)
@@ -276,11 +305,13 @@ final class AuthStore {
 
     private func pushNow(_ payload: LocalData) async {
         guard let token, user != nil else { return }
+        let epoch = sessionEpoch
         // 门禁：云端缓存未加载（登录后首拉失败 / 尚未拉过）时先转一次完整
         // 拉取合并——拉不到就中止，绝不带着空缓存整文档 PUT（会误删云端
         // 其他端写入的键，且本地集合会覆盖其他端新增的星标）
         if !cloudDocLoaded {
             let merged = await pullAndMerge(stars: payload.stars, positions: payload.positions)
+            guard sessionEpoch == epoch else { return }
             if merged.stars != nil || merged.positions != nil {
                 onMerged?(merged) // AppModel 落回本地，本地与云端回到同一并集
             }
@@ -292,6 +323,7 @@ final class AuthStore {
             // 覆盖对端改动（网页端写入的 mycost.ammo 等其他键随最新云端原样
             // 保留），与 web useAccount.schedulePush 同口径
             let envelope = try await client.accountData(token: token)
+            guard sessionEpoch == epoch else { return }
             guard let remote = normalizeAccountDoc(envelope.data) else {
                 // 规范化不过按同步失败中止，绝不带着空文档整文档覆盖（同 pullAndMerge）
                 syncState = .error(message: "云端数据校验失败，已中止同步")
@@ -303,10 +335,12 @@ final class AuthStore {
             doc["stars.ammo"] = .array(mergedStars.map { .string($0) })
             doc["ledger.ammo"] = Self.accountValue(mergedPositions)
             try await client.putAccountData(doc, token: token)
+            guard sessionEpoch == epoch else { return }
             cloudDoc = doc
             lastSyncAt = .now
             syncState = .ok
         } catch {
+            guard sessionEpoch == epoch else { return }
             if isAuthExpired(error) { clearLocal() }
             syncState = .error(message: error.localizedDescription)
         }
