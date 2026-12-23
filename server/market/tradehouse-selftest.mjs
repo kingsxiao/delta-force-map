@@ -11,6 +11,10 @@
      ④ appendHistoryPoint：逐版本一档 / 同版本覆盖 / HISTORY_CAP 截断
      ⑤ buildLoadoutItem / buildLoadoutSnapshot：diff 缺失时现算 / stats
      ⑥ buildPredictionItems
+       战备差价现价复核（apps/web/src/utils/loadoutRecheck.js，纯函数零依赖）：
+       recheckLoadout 采用规则与时间 / 现价护栏、翻负与 isGone、
+       sumPositiveDiff 正差价口径、入参只读、重复 objectId 取更新者、
+       畸形入参不抛错
      ⑦ runTradehouseCycle（注入桩 + 临时目录）：三份快照落盘、预测失败降级
         null、战备差价失败保留旧档、指数历史落盘与同版本不重复追加
      ⑧ 条数门槛：items 缺失（形状漂移 / 维护期形态）→ 默认门槛整轮上抛，三份
@@ -41,6 +45,7 @@ import {
   LOADOUT_MIN_ITEMS,
   MARKET_ORDER,
 } from './tradehouse.mjs'
+import { recheckLoadout, isGone, sumPositiveDiff } from '../../apps/web/src/utils/loadoutRecheck.js'
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg)
@@ -209,6 +214,107 @@ check('buildLoadoutItem / buildLoadoutSnapshot：diff 缺失现算 + stats', () 
 check('buildPredictionItems：max_sell_profit 透传', () => {
   const items = buildPredictionItems({ items: [{ object_id: '1', display_name: '古老的海盗望远镜', current_price: 40185, max_sell_profit: 80173.5, grade: '3' }] })
   assert(items.length === 1 && items[0].maxSellProfit === 80173.5 && items[0].current === 40185, JSON.stringify(items))
+})
+
+/* ---------- 战备差价现价复核（loadoutRecheck.js） ---------- */
+
+/* 手写小桩数据：两份快照各取最小可用形状，不读 public 下的真实落盘 */
+const LO_ROW = (over = {}) => ({
+  objectId: '15080050142',
+  name: '海洋之泪',
+  categoryCn: '收集品',
+  subcategory: '工艺藏品',
+  grade: 6,
+  current: 1000,
+  system: 2000,
+  diff: 1000,
+  lastUpdate: '2026-11-05 07:36',
+  ...over,
+})
+const TH_ROW = (over = {}) => ({
+  objectId: '15080050142',
+  name: '海洋之泪',
+  current: 1200,
+  lastUpdate: '2026-11-09 14:54',
+  ...over,
+})
+const TH_SNAP = (items) => ({ version: '202611091454', source: 'moligod-tradehouse', items })
+
+check('recheckLoadout 采用：交易行更晚且现价为正时替换现价与差价，changed 随现价异同', () => {
+  const [row] = recheckLoadout([LO_ROW()], TH_SNAP([TH_ROW()]))
+  assert(row.rechecked === true && row.current === 1200, '应采用交易行现价')
+  assert(row.diff === 800, `diff 应为 system−现价 800，got ${row.diff}`)
+  assert(row.changed === true, '两份现价不同应 changed=true')
+  assert(row.thLastUpdate === '2026-11-09 14:54', 'thLastUpdate')
+  assert(
+    row.upstream.current === 1000 && row.upstream.diff === 1000 && row.upstream.lastUpdate === '2026-11-05 07:36',
+    'upstream 应保留上游三原值',
+  )
+  const [same] = recheckLoadout([LO_ROW()], TH_SNAP([TH_ROW({ current: 1000, lastUpdate: '2026-11-09 14:00' })]))
+  assert(same.rechecked === true && same.changed === false && same.diff === 1000, '现价相同时也算采用，changed=false')
+})
+
+check('recheckLoadout 护栏：无条目 / 无价 / 时间缺失或既不更晚，一律保持上游', () => {
+  const cases = [
+    ['无此 objectId', TH_SNAP([TH_ROW({ objectId: '9999999' })])],
+    ['current 为 0', TH_SNAP([TH_ROW({ current: 0 })])],
+    ['current 为 null', TH_SNAP([TH_ROW({ current: null })])],
+    ['交易行 lastUpdate 为 N/A', TH_SNAP([TH_ROW({ lastUpdate: 'N/A' })])],
+    ['交易行 lastUpdate 为 null', TH_SNAP([TH_ROW({ lastUpdate: null })])],
+    ['交易行 lastUpdate 格式不符', TH_SNAP([TH_ROW({ lastUpdate: '2026-11-9 14:54' })])],
+    ['交易行与战备同分钟', TH_SNAP([TH_ROW({ lastUpdate: '2026-11-05 07:36' })])],
+    ['交易行早于战备', TH_SNAP([TH_ROW({ lastUpdate: '2026-11-01 10:00' })])],
+  ]
+  for (const [why, snap] of cases) {
+    const [row] = recheckLoadout([LO_ROW()], snap)
+    assert(row.rechecked === false && row.changed === false, `${why}不应采用`)
+    assert(row.current === 1000 && row.diff === 1000 && !row.upstream, `${why}应保持上游数值`)
+  }
+  const [loNull] = recheckLoadout([LO_ROW({ lastUpdate: null })], TH_SNAP([TH_ROW()]))
+  assert(loNull.rechecked === false && loNull.current === 1000, '战备条目 lastUpdate 为 null 不应采用')
+  const rowsNullSnap = recheckLoadout([LO_ROW()], null)
+  assert(rowsNullSnap.length === 1 && rowsNullSnap[0].rechecked === false && rowsNullSnap[0].current === 1000, '快照传 null 全部保持上游')
+})
+
+check('翻负：交易行现价高于战备价时 diff 为负、isGone 为真；sumPositiveDiff 只计正差价', () => {
+  const rows = recheckLoadout([LO_ROW()], TH_SNAP([TH_ROW({ current: 2500 })]))
+  assert(rows[0].diff === -500, `diff 应为 −500，got ${rows[0].diff}`)
+  assert(isGone(rows[0]) === true, '翻负行应 isGone')
+  assert(isGone(rows[0] && { diff: null }) === false, '差价缺失不算翻负')
+  assert(isGone({ diff: 0 }) === true, '差价为 0 也算不再倒挂')
+  const sum = sumPositiveDiff([rows[0], LO_ROW({ diff: null }), LO_ROW({ objectId: 'x', diff: 300 }), LO_ROW({ objectId: 'y', diff: -1 })])
+  assert(sum === 300, `正差价合计应为 300，got ${sum}`)
+})
+
+check('只读：调用前后两个入参深度相等，输出行不是入参对象本身', () => {
+  const loItems = [LO_ROW(), LO_ROW({ objectId: '222', current: 500, diff: 1500 })]
+  const snap = TH_SNAP([TH_ROW(), TH_ROW({ objectId: '222', current: 900, lastUpdate: '2026-11-01 10:00' })])
+  const loBefore = JSON.stringify(loItems)
+  const thBefore = JSON.stringify(snap)
+  const out = recheckLoadout(loItems, snap)
+  assert(JSON.stringify(loItems) === loBefore, '战备入参不应被修改')
+  assert(JSON.stringify(snap) === thBefore, '交易行入参不应被修改')
+  assert(out.every((r, i) => r !== loItems[i]), '输出行应是新对象（含未采用的浅拷贝行）')
+  assert(out[0].upstream !== loItems[0] && out[0].upstream.current === 1000, 'upstream 应是独立对象并复制上游原值')
+})
+
+check('重复 objectId：交易行同一 objectId 两条时取 lastUpdate 更大的一条', () => {
+  const old = TH_ROW({ current: 1300, lastUpdate: '2026-11-09 10:00' })
+  const latest = TH_ROW({ current: 1200, lastUpdate: '2026-11-09 14:54' })
+  for (const snap of [TH_SNAP([old, latest]), TH_SNAP([latest, old])]) {
+    const [row] = recheckLoadout([LO_ROW()], snap)
+    assert(row.current === 1200 && row.thLastUpdate === '2026-11-09 14:54', '应取 lastUpdate 大的一条')
+  }
+})
+
+check('畸形入参：loadoutItems 不是数组、交易行条目缺字段都不抛错', () => {
+  assert(JSON.stringify(recheckLoadout('不是数组', TH_SNAP([TH_ROW()]))) === '[]', 'loadoutItems 非数组应返回空数组')
+  const rows = recheckLoadout([LO_ROW()], { version: 'x' })
+  assert(rows[0].rechecked === false && rows[0].current === 1000, '快照无 items 应全部保持上游')
+  const [weird] = recheckLoadout([LO_ROW()], TH_SNAP([{}, null]))
+  assert(weird.rechecked === false && weird.current === 1000, '缺字段条目保持上游')
+  const [bare] = recheckLoadout([{}], TH_SNAP([TH_ROW()]))
+  assert(bare.rechecked === false, '战备条目缺字段不抛错且不采用')
 })
 
 /* ---------- ⑦ 循环 ---------- */
