@@ -9,6 +9,10 @@
      ③ auto 模式只补过期/缺失曲线；fast 缺缓存判「数据不足」绝不补发
      ③b 曲线缓存新鲜度按「数据末端」记：停机/断供的旧曲线预热即过期、
         auto 立即补抓（2026-10-28 上游断供 42h、63/67 弹曲线停在 8 天前的实例）
+     ③c 补抓后重取 catalog：价格与 version 取自抓取结束时刻；重取失败沿用
+        首次且不抛；fast 不重取
+     ③d 慢轮晚到不覆盖：补抓窗口内快轮先落盘新价，慢轮收尾不写回旧价
+        （live 快慢双循环互不知情，慢轮曾用约一分钟前的价格覆盖新快照）
      ④ 端到端 analyze：信号值域 / P25≤P75 / 构造 BUY·SELL 命中
      ④b 曲线时效护栏：末端距今 >6h 判 WAIT「数据过期」（不注入时钟零改动；
         过期弹不进全市场 48h 斜率中位）
@@ -457,6 +461,130 @@ check('③b 缓存新鲜度按数据末端记：旧曲线预热即过期、auto 
     assert(curveCacheStats([NAMES[3]]).fresh === 0, '断供弹抓回旧末端后应仍判过期（下轮继续重试）')
   } finally {
     stub.restore()
+  }
+})
+
+/* ============================================================
+   ③c 补抓后重取 catalog：慢循环的价格时间点从抓取开始挪到抓取结束
+   ============================================================ */
+check('③c 补抓后重取 catalog：价格与 version 取自第二次 catalog；重取失败沿用首次且不抛；fast 不重取', async () => {
+  const OLD = { priceOf: (i) => 100 + i, lastUpdate: '10:18:00.000' } // 抓取开始时的 catalog
+  const NEW = { priceOf: (i) => 200 + i, lastUpdate: '10:19:00.000' } // 补抓窗口内价格已滚动
+
+  // 分支一：确有补抓（缓存为空，auto 会补全部曲线），快照取第二次 catalog 的新价与新 version
+  clearCurveCache()
+  let n = 0
+  let stub = installStub({
+    catalog: () => catalogFixture(++n === 1 ? OLD : NEW),
+    histories: () => historyFixture(),
+  })
+  try {
+    const snap = await getSnapshot({ mode: 'auto', paceMs: 0 })
+    assert(stub.calls.history.length === NAMES.length, `auto 冷缓存应补抓全部 ${NAMES.length} 条曲线，实际 ${stub.calls.history.length}`)
+    assert(stub.calls.catalog === 2, `补抓后应恰好重取 1 次 catalog（共 2 次），实际 ${stub.calls.catalog}`)
+    assert(snap.version === '202610131019', `version 应取自第二次 catalog（10:19），实际 ${snap.version}`)
+    assert(snap.data[0].currectPrice === 200, `现价应取自第二次 catalog，实际 ${snap.data[0].currectPrice}`)
+    assert(Object.keys(snap.data[0].priceCurve).length === 168, '曲线仍按弹名取自补抓后的缓存')
+  } finally {
+    stub.restore()
+  }
+
+  // 分支二：第二次 catalog 抛错时沿用第一次的价格与 version，getSnapshot 不抛
+  clearCurveCache()
+  n = 0
+  const origErr = console.error
+  console.error = () => {} // 预期内的重取失败日志降噪
+  stub = installStub({
+    catalog: () => {
+      if (++n === 2) throw new Error('补抓后重取 catalog 失败（模拟）')
+      return catalogFixture(OLD)
+    },
+    histories: () => historyFixture(),
+  })
+  try {
+    const snap = await getSnapshot({ mode: 'auto', paceMs: 0 })
+    assert(stub.calls.catalog === 2, `应尝试重取 catalog（共 2 次），实际 ${stub.calls.catalog}`)
+    assert(snap.version === '202610131018', `重取失败应沿用首次 catalog 的 version，实际 ${snap.version}`)
+    assert(snap.data[0].currectPrice === 100, `重取失败应沿用首次 catalog 的现价，实际 ${snap.data[0].currectPrice}`)
+  } finally {
+    console.error = origErr
+    stub.restore()
+  }
+
+  // 分支三：fast 没有补抓窗口，不重取，每轮仍只打 1 次 catalog
+  clearCurveCache()
+  stub = installStub({ catalog: catalogFixture(OLD), histories: () => historyFixture() })
+  try {
+    await getSnapshot({ mode: 'fast', paceMs: 0 })
+    assert(stub.calls.catalog === 1, `fast 模式应只打 1 次 catalog，实际 ${stub.calls.catalog}`)
+    assert(stub.calls.history.length === 0, 'fast 模式不得补发 history')
+  } finally {
+    stub.restore()
+  }
+})
+
+/* ============================================================
+   ③d 慢轮晚到不覆盖：补抓窗口内快轮先落盘新价，慢轮收尾不得写回旧价
+   ============================================================ */
+check('③d 慢轮晚到不覆盖：补抓窗口内快轮先落盘新价，慢轮结束后盘上仍是新价与新 version', async () => {
+  clearCurveCache()
+  const root = await mkdtemp(path.join(tmpdir(), 'ammo-selftest-3d-'))
+  const OLD = { priceOf: (i) => 100 + i, lastUpdate: '10:18:00.000' } // 慢轮开头的 catalog
+  const NEW = { priceOf: (i) => 200 + i, lastUpdate: '10:19:00.000' } // 窗口内价格已滚动
+  // catalog 的调用顺序：第 1 次是慢轮开头（旧价），第 2 次是补抓进行中插入的快轮（新价），
+  // 第 3 次是慢轮补抓后的重取（新价）
+  let catalogCalls = 0
+  let historyCalls = 0
+  let fastPromise = null
+  let fastErr = null
+  let fastLanded = false // 快轮 fetchOnce 已返回（返回即落盘完成）
+  let landedByLastCurve = false // 慢轮补到最后一条曲线时快轮是否已落盘
+  // kkrb 必传：fetch-once 的旁路 join（军需处与赛季）经 kkrbRequest 先做会话引导
+  // （home 与 getMenu 两个请求），桩没有 kkrb 时这两步抛错并触发 3 秒加 6 秒重试，
+  // 快轮会赶不上补抓窗口
+  const stub = installStub({
+    catalog: () => catalogFixture(++catalogCalls === 1 ? OLD : NEW),
+    kkrb: kkrbFixture('2026101314'),
+    histories: () => {
+      // 慢轮补抓进行中让快轮完整跑完一轮并落盘，与 live 里快慢双循环的交错同构；
+      // 慢轮 paceMs=20，补到最后一条曲线之前累计让出约 1080 毫秒给快轮落盘
+      if (++historyCalls === 1) {
+        fastPromise = fetchOnce({ rootDir: root, mode: 'fast', paceMs: 0 }).then(
+          (r) => {
+            fastLanded = true
+            return r
+          },
+          (e) => {
+            fastErr = e
+            return null
+          },
+        )
+      }
+      if (historyCalls === NAMES.length) landedByLastCurve = fastLanded
+      return historyFixture()
+    },
+  })
+  try {
+    const slow = await fetchOnce({ rootDir: root, mode: 'auto', paceMs: 20 })
+    const fast = await fastPromise
+    assert(!fastErr, `快轮不应抛错：${fastErr && fastErr.message}`)
+    assert(landedByLastCurve, '快轮未在慢轮补抓窗口内落盘，本用例失去判别力，慢机可调大慢轮 paceMs')
+    assert(fast.changed && fast.version === '202610131019', `快轮应落盘新 version，实际 changed=${fast.changed} version=${fast.version}`)
+    // 缺陷现象本身：快轮已落盘新价，慢轮收尾后盘上仍是新价新 version（未被写回旧价）
+    const j = JSON.parse(await readFile(path.join(root, 'public', 'ammo', 'market.json'), 'utf8'))
+    assert(
+      j.version === '202610131019' && j.items[0].current === 200,
+      `盘上快照被慢轮写回旧价：version=${j.version} current=${j.items[0].current}`
+    )
+    // 机理：慢轮的快照取的是抓取结束时刻的价格，也就是补抓后重取过一次 catalog
+    assert(
+      slow.version === '202610131019' && slow.analysis.items[0].current === 200,
+      `慢轮应取到抓取结束时刻的新价与新 version，实际 version=${slow.version} current=${slow.analysis.items[0].current}`
+    )
+    assert(stub.calls.catalog === 3, `catalog 应为 慢轮开头、快轮、慢轮补抓后重取 共 3 次，实际 ${stub.calls.catalog}`)
+  } finally {
+    stub.restore()
+    await rm(root, { recursive: true, force: true })
   }
 })
 

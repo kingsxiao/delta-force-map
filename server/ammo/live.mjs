@@ -6,7 +6,8 @@
      ({mode:'fast'})——每轮只打 1 次 catalog，曲线全部吃模块缓存（≈59 次/小时）
    · slow loop：每 30min fetchOnce({mode:'auto'})——补抓过期（≥30min TTL）/
      缺失的曲线；计时在本轮完成后重启，稳态下轮曲线必已过期，等效每 ≈31min
-     全量刷 67 条（+1 catalog ≈132 次/小时；两环合计 ≈190 次/小时）
+     全量刷 67 条（每轮 2 次 catalog：开头 1 次 + 补抓后重取 1 次，≈134
+     次/小时；两环合计 ≈193 次/小时）
    · 启动：从现有 apps/web/public/ammo/market.json 预热曲线缓存（重启不丢
      曲线），冷启动一轮按缓存状态选模式（auto：预热命中只打 1 次 catalog；
      覆盖率低/曲线过期则自动补齐，等效 full），再进 fast loop

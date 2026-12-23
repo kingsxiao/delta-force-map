@@ -17,6 +17,9 @@
      · fast：只打 1 次 catalog，曲线全部取缓存，绝不补发 history 请求
      · auto：只补抓缺失 / 过期（≥30min）的曲线（monitor 每轮、live 慢环用）
      · full：全部曲线串行重抓（默认 400ms 间隔，CLI / live 冷启动用）
+     · auto / full 确有补抓时，补抓结束后重取 1 次 catalog，价格与 version
+       取自抓取结束时刻（补抓窗口 full ≈45s，期间 live 快循环会写入更新的
+       快照，沿用开头那份会把它整包覆盖回旧价，见 getSnapshot）
    进程重启可从 public/ammo/market.json 的 items[].curve 预热（见
    primeCurveCache），避免每次启动都全量打 history 接口。
    ============================================================ */
@@ -177,6 +180,8 @@ export function clearCurveCache() {
  *         analyze 判「数据不足」）——绝不补发 history 请求
  *   auto  只补抓缺失 / 过期（≥ CURVE_TTL_MS）的曲线
  *   full  全部曲线串行重抓（paceMs 默认 400ms，约 45s 铺完 67 条）
+ *   auto / full 确有补抓时，补抓结束后重取 1 次 catalog 来组装 data 与
+ *         version（价格时间点取抓取结束时刻；重取失败沿用开头那份，不抛）
  * @returns {Promise<{code:number, version:string, source:'moligod',
  *                     data:Array, fetchedAt:string}>} kkrb 原始形状
  */
@@ -184,6 +189,8 @@ export async function getSnapshot({ mode = 'auto', paceMs = 400 } = {}) {
   const catalog = await fetchCatalog()
   const names = catalog.items.map((i) => i.name)
 
+  // 组装快照用的 catalog：默认是开头这份，下面确有补抓时再重取一次
+  let priced = catalog
   if (mode === 'auto' || mode === 'full') {
     const need = names.filter((n) => (mode === 'full' ? true : !isFresh(curveCache.get(n))))
     for (let i = 0; i < need.length; i++) {
@@ -200,14 +207,26 @@ export async function getSnapshot({ mode = 'auto', paceMs = 400 } = {}) {
       }
       if (i < need.length - 1 && paceMs > 0) await new Promise((r) => setTimeout(r, paceMs))
     }
+    // 补抓窗口内上游价格可能已滚动（full ≈45s；期间 live 快循环会写入更新的
+    // 快照）：确有补抓才重取一次 catalog，让价格与 version 取自抓取结束时刻，
+    // 否则本轮会拿开头的旧价把更新的快照整包覆盖回旧 version。重取失败不炸，
+    // 沿用开头那份——抛出去的话 fetch-once 的重试会把全部曲线从头再抓一遍，
+    // 还可能误回落 kkrb
+    if (need.length > 0) {
+      try {
+        priced = await fetchCatalog()
+      } catch (e) {
+        console.error(`[moligod] 补抓后重取 catalog 失败（沿用抓取开始时的价格）: ${e.message}`)
+      }
+    }
   }
 
   const fetchedAt = new Date().toISOString()
   return {
     code: 1,
-    version: versionFromCatalog(catalog, fetchedAt),
+    version: versionFromCatalog(priced, fetchedAt),
     source: 'moligod',
-    data: catalog.items.map((it) => ({
+    data: priced.items.map((it) => ({
       itemName: it.name,
       grade: Number(it.grade) || null,
       pic: it.icon_url || null,
