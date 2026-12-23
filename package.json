@@ -35,6 +35,7 @@
     "ttk:audit": "node server/ttk/official-audit.mjs",
     "ttk:selftest": "node server/ttk/selftest.mjs",
     "auth:selftest": "node server/auth/selftest.mjs",
+    "web:selftest": "node server/web/selftest.mjs",
     "export:ios": "node server/export-ios-data.mjs",
     "contract:check": "node server/contract-check.mjs",
     "dfttk:snapshot": "node server/dfttk/snapshot-balance.mjs",

@@ -730,7 +730,7 @@ onUnmounted(() => {
       <div v-else-if="loadState === 'error'" key="error" class="state-root">
         <div class="state-card">
           <p>行情加载失败：{{ loadError }}</p>
-          <button class="retry" @click="load()">重试</button>
+          <button class="retry" :disabled="refreshing" @click="load()">重试</button>
         </div>
       </div>
       <div v-else key="ready" class="state-root">

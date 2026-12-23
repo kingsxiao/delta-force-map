@@ -18,7 +18,7 @@
      onLoaded         ready 后回调（价格闪变 diff / 通知去抖 / DOM 补挂）
    行为约定（三页既有口径，重构不得回退）：SSE 事件是轻量 ping，版本未
    前进不打全量拉取；轮询仅页面可见时发起，后台不空耗；非 2xx 一律
-   throw（手动刷新遇失败有反馈）；静默失败保留旧数据只给一行提示。
+   throw（手动刷新遇失败有反馈）；静默失败保留旧数据只给一行提示；单次请求 20 秒超时按错误处理（可重试）。
    协商缓存：整包 200 后写入 snapshotCache 并记 fingerprint，此后重询
    携 If-None-Match——部署形态（server.mjs 以 fingerprint 为 ETag）内容
    未变即回 304，直接用会话快照（免掉约 400KB × 每分钟轮询的整包下发）。
@@ -27,6 +27,9 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { formatVersionLabel, staleness } from '@shared/js/marketMeta.js'
 import { liveChannelUrl, isLocalHttpHost, createLiveChannel } from '@shared/js/liveChannel.js'
 import { peekSnapshot, storeSnapshot, snapshotEtag } from './snapshotCache.js'
+
+// 请求超时（AbortError）的整页错误文案；静默刷新超时沿用「刷新失败」提示
+const TIMEOUT_ERROR = '请求超时，请稍后重试'
 
 export function useSnapshotFeed(url, options = {}) {
   const {
@@ -50,6 +53,10 @@ export function useSnapshotFeed(url, options = {}) {
     staleDotMin = () => staleness(market.value?.source).staleDotMin,
     /** ready 后回调：(json, { prev, silent })——价格闪变 diff / 通知去抖等 */
     onLoaded,
+    /** 单次请求（含响应体下载）的超时毫秒数，默认 20 秒；口径同后端对上游
+        的 20 秒（shared/API.md §7.1）。最大快照 tradehouse.json 约 650KB，
+        不宜更短；做成选项是为了自测能把时限缩到几十毫秒 */
+    timeoutMs = 20 * 1000,
   } = options
 
   const market = ref(null)
@@ -79,14 +86,20 @@ export function useSnapshotFeed(url, options = {}) {
     refreshing.value = true
     if (!silent && silentNeedsData) loadState.value = 'loading'
     const prev = market.value
+    let abortTimer = null
     try {
+      /* 超时兜底：没有它，首载请求一旦挂起，loadState 会永远停在 loading——
+         轮询、回前台补拉、SSE 三个入口都不处理 loading 态，页面就出不了骨
+         架屏。到时限中止请求，走下面的 catch 按错误处理（可重试） */
+      const ctl = new AbortController()
+      abortTimer = setTimeout(() => ctl.abort(), timeoutMs)
       /* no-store 直连（勿用 ?t= 造唯一 URL：no-cache 响应会写进 HTTP 缓存但该
          URL 永不再现，纯死缓存写放大）。会话缓存有指纹时带 If-None-Match，
          部署形态内容未变即回 304（no-store 下 304 原样上抛，不走 HTTP 缓存） */
       const headers = {}
       const etag = snapshotEtag(url)
       if (etag) headers['If-None-Match'] = etag
-      const res = await fetch(url, { cache: 'no-store', headers })
+      const res = await fetch(url, { cache: 'no-store', headers, signal: ctl.signal })
       if (seq !== loadSeq) return
       let json
       if (res.status === 304) {
@@ -134,10 +147,11 @@ export function useSnapshotFeed(url, options = {}) {
         refreshTip.value = '刷新失败，仍显示之前的数据'
         refreshTipKind.value = 'warn'
       } else {
-        loadError.value = e instanceof SyntaxError ? syntaxError : e.message
+        loadError.value = e?.name === 'AbortError' ? TIMEOUT_ERROR : e instanceof SyntaxError ? syntaxError : e.message
         loadState.value = 'error'
       }
     } finally {
+      if (abortTimer) clearTimeout(abortTimer)
       if (seq === loadSeq) refreshing.value = false
     }
   }
