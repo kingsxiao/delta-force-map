@@ -268,7 +268,7 @@
           }
         },
         "rank": {
-          "description": "现价在 7 天曲线中的分位；null = 数据不足（曲线 <24 点）或数据过期（曲线末端距今 >6h，断供/停机的旧体制），此时 signal 恒为 WAIT，reason 区分",
+          "description": "现价在 7 天曲线中的分位；null = 数据不足（曲线 <24 点）或数据过期（曲线末端距今 >6h，断供/停机的旧体制）或价格无波动（曲线最高价与最低价相等），此时 signal 恒为 WAIT，reason 区分",
           "type": [
             "number",
             "null"
@@ -321,7 +321,7 @@
           "$ref": "#/$defs/signal"
         },
         "reason": {
-          "description": "仅 rank=null 时出现：\"数据不足\"（曲线 <24 点）或\"数据过期\"（曲线末端距今 >6h）",
+          "description": "仅 rank=null 时出现：\"数据不足\"（曲线 <24 点）、\"数据过期\"（曲线末端距今 >6h）或\"价格无波动\"（曲线最高价与最低价相等）",
           "type": "string"
         },
         "p75Local": {

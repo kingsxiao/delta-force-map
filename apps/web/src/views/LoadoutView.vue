@@ -5,15 +5,67 @@
      · system = 游戏内系统折算价（物品带入对局按此价计「战备值」）
      · diff = system − current：市场现价低于战备折算价的部分——买入手赚
    上游已过滤只回 diff > 0 的条目（实测 100 项）；页面按差价/收益率排序浏览。
-   数据小时级，走轮询不吃 SSE。 */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+   数据小时级，走轮询不吃 SSE。
+   现价复核：战备差价快照小时级落盘，条目自带的现价会落后于交易行快照
+   （public/market/tradehouse.json）。页面按 objectId 把条目关联到交易行条目，
+   交易行条目的更新时间更晚时，用它的现价重算现价、差价与收益率（规则在
+   utils/loadoutRecheck.js，离线自测在 server/market/tradehouse-selftest.mjs）；
+   重算后差价不再为正的条目归入默认收起的「已不再倒挂」分组。交易行快照只读
+   会话缓存，缓存为空时拉取一次；停留期间不轮询，页头标出复核到的时间。 */
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import SkeletonView from '../components/SkeletonView.vue'
+import CollapseCol from '../components/CollapseCol.vue'
 import { imgReady, hideImg } from '../composables/imgReady'
 import { useSnapshotFeed } from '../composables/useSnapshotFeed'
+import { peekSnapshot, storeSnapshot } from '../composables/snapshotCache.js'
+import { recheckLoadout, isGone, sumPositiveDiff } from '../utils/loadoutRecheck.js'
 import { fmt, pct, fmtSigned, gradeVar } from '../utils/format.js'
 import { picThumb } from '@shared/js/marketMeta.js'
 
 let prevTitle = ''
+
+/* 交易行快照地址：字面量必须与 TradeHouseView.vue 的订阅地址完全一致。会话缓存
+   以 URL 为键，两处只有命中同一条，本页读到的才是交易行页已经拉到的那份快照 */
+const TRADEHOUSE_URL = `${import.meta.env.BASE_URL}market/tradehouse.json`
+/* 交易行快照：优先读会话缓存，没有缓存时初值为 null（此时页面先显示上游数值）。
+   shallowRef 足够：快照对象只读不改，变化只会是整个对象被替换 */
+const tradehouse = shallowRef(peekSnapshot(TRADEHOUSE_URL))
+/* 一次性拉取的并发闸：战备快照每次加载完成都会触发同步，拉取进行中时不重复发请求 */
+let tradehouseFetching = false
+
+async function fetchTradehouseOnce() {
+  if (tradehouseFetching) return
+  tradehouseFetching = true
+  try {
+    /* no-store 直连，与 useSnapshotFeed 一致：避免浏览器 HTTP 缓存里的旧副本
+       被当成最新快照写进会话缓存 */
+    const res = await fetch(TRADEHOUSE_URL, { cache: 'no-store' })
+    if (!res.ok) return
+    const json = await res.json()
+    if (!Array.isArray(json?.items)) return
+    /* 写回前再读一次缓存：拉取期间交易行页可能已经把同一份快照存进来了，
+       缓存里已有值就不覆盖，直接采用那一份，两处持有同一个对象 */
+    const cached = peekSnapshot(TRADEHOUSE_URL)
+    if (cached) {
+      tradehouse.value = cached
+      return
+    }
+    storeSnapshot(TRADEHOUSE_URL, json)
+    tradehouse.value = peekSnapshot(TRADEHOUSE_URL)
+  } catch {
+    /* 拉取失败静默处理：页面保留上游数值，不动 loadState；下一次战备快照加载
+       完成时会再试 */
+  } finally {
+    tradehouseFetching = false
+  }
+}
+
+/* 把会话缓存里的交易行快照同步到本页：缓存对象变了就替换，缓存为空时拉取一次 */
+function syncTradehouse() {
+  const cached = peekSnapshot(TRADEHOUSE_URL)
+  if (cached !== tradehouse.value) tradehouse.value = cached
+  if (!cached) fetchTradehouseOnce()
+}
 
 const {
   market, loadState, loadError, refreshing,
@@ -21,9 +73,15 @@ const {
 } = useSnapshotFeed(`${import.meta.env.BASE_URL}market/loadout.json`, {
   syntaxError: '战备差价数据格式异常，请稍后重试',
   successTip: false,
+  /* 战备快照每次加载完成都重新关联一次交易行快照；缓存为空时的那次拉取也因此
+     发生在战备表数据就绪之后，不与首屏请求抢带宽 */
+  onLoaded: syncTradehouse,
 })
 
-const items = computed(() => market.value?.items || [])
+/* 复核结果：每行都带重算后的 current 与 diff（未采用的行即上游数值）。
+   market 是深响应 ref，逐行读字段即建立依赖；tradehouse 是 shallowRef，
+   替换对象即触发重算 */
+const rows = computed(() => recheckLoadout(market.value?.items || [], tradehouse.value))
 /* 收益率 = diff / current（每 1 哈夫币现价能换回的战备价差） */
 const yieldOf = (it) => (it.diff != null && it.current > 0 ? it.diff / it.current : null)
 
@@ -55,13 +113,31 @@ const sorted = computed(() => {
     yield: (a, b) => (num(yieldOf(a)) - num(yieldOf(b))) * m,
     current: (a, b) => (num(a.current) - num(b.current)) * m,
   }
-  return [...items.value].sort(sorters[sortV.value] || sorters.diff)
+  return [...rows.value].sort(sorters[sortV.value] || sorters.diff)
 })
+/* 主表只放差价仍为正的行；复核后差价不为正的行归入折叠分组，两处沿用同一排序 */
+const mainRows = computed(() => sorted.value.filter((r) => !isGone(r)))
+const goneRows = computed(() => sorted.value.filter(isGone))
+const goneOpen = ref(false)
+/* 页头差价合计取复核后的正差价之和：stats.diffSum 是上游口径，条目翻负后偏大 */
+const diffSum = computed(() => sumPositiveDiff(rows.value))
+/* 至少有一行采用了交易行现价时，页头才显示「现价复核至」 */
+const anyRechecked = computed(() => rows.value.some((r) => r.rechecked))
 
-const updatedLabel = computed(() => {
-  const v = String(market.value?.version || '')
-  return v.length === 12 ? `${v.slice(4, 6)}-${v.slice(6, 8)} ${v.slice(8, 10)}:${v.slice(10, 12)}` : ''
-})
+/* 版本号（12 位 YYYYMMDDHHmm）切成 MM-DD HH:mm；战备价与现价复核各格式化一次 */
+function versionLabel(v) {
+  const s = String(v || '')
+  return s.length === 12 ? `${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(8, 10)}:${s.slice(10, 12)}` : ''
+}
+const updatedLabel = computed(() => versionLabel(market.value?.version))
+const thUpdatedLabel = computed(() => versionLabel(tradehouse.value?.version))
+
+/* 「现价已变动」的悬浮提示：上游原值与交易行现价并列，共五项 */
+function changedTip(it) {
+  const u = it.upstream
+  if (!u) return ''
+  return `上游现价 ${fmt(u.current)}，上游差价 ${fmtSigned(u.diff)}，上游更新时间 ${u.lastUpdate || '—'}；交易行现价 ${fmt(it.current)}，交易行更新时间 ${it.thLastUpdate}`
+}
 
 onMounted(() => {
   prevTitle = document.title
@@ -77,13 +153,14 @@ onBeforeUnmount(() => {
     <header class="compact-head">
       <h1>战备值差价</h1>
       <p v-if="market" class="meta" :title="`数据版本 ${market.version}`">
-        {{ market.stats.total }} 项 · 差价合计 {{ fmt(market.stats.diffSum) }} · 更新于 {{ updatedLabel }}
+        {{ market.stats.total }} 项 · 差价合计 {{ fmt(diffSum) }} · 战备价更新于 {{ updatedLabel }}<template v-if="anyRechecked"> · 现价复核至 {{ thUpdatedLabel }}</template>
       </p>
     </header>
 
     <p class="state-tip">
       口径：<code>战备价</code> = 游戏内系统折算价（带入对局按此计战备值），<code>差价 = 战备价 − 现价</code>。
       正差价 = 现价低于战备折算价——按战备价口径「买入手赚」。上游只回正差价条目；价格为小时级。
+      战备价取自上游战备差价快照（小时级，只回正差价条目）；现价取自交易行快照，同一物品在交易行的更新时间更晚时，现价、差价与收益率按交易行现价重算，标「现价已变动」的行两份快照现价不一致，悬浮可见上游原值。
     </p>
 
     <Transition name="swap" mode="out-in">
@@ -104,7 +181,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div v-else key="ready" class="state-root">
-        <div class="tbl-scroll">
+        <div v-if="mainRows.length" class="tbl-scroll">
           <table class="tbl">
             <thead>
               <tr>
@@ -118,7 +195,7 @@ onBeforeUnmount(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="it in sorted" :key="it.objectId + it.name">
+              <tr v-for="it in mainRows" :key="it.objectId + it.name">
                 <td>
                   <span class="it-cell">
                     <span class="icw" :style="{ '--gd': gradeVar(it.grade) }">
@@ -129,22 +206,84 @@ onBeforeUnmount(() => {
                     </span>
                     <span class="it-name">
                       <span class="it-title">{{ it.name }}</span>
-                      <span class="it-sub dim">{{ it.categoryCn || it.category }}<template v-if="it.subcategory"> · {{ it.subcategory }}</template><span class="sub-diff up">{{ fmtSigned(it.diff) }}</span></span>
+                      <!-- 副行三段：品类文字（可截短）、「现价已变动」标记（两份快照现价不一致才有）、手机端差价徽值 -->
+                      <span class="it-sub dim">
+                        <span class="sub-cat">{{ it.categoryCn || it.category }}<template v-if="it.subcategory"> · {{ it.subcategory }}</template></span>
+                        <span v-if="it.changed" class="chg-flag" :title="changedTip(it)">现价已变动</span>
+                        <span class="sub-diff up">{{ fmtSigned(it.diff) }}</span>
+                      </span>
                     </span>
                   </span>
                 </td>
                 <td class="num"><span class="grade-dot" :style="{ color: gradeVar(it.grade) }">{{ it.grade ?? '—' }}</span></td>
-                <td class="num">{{ fmt(it.current) }}</td>
+                <td class="num" :title="changedTip(it)">{{ fmt(it.current) }}</td>
                 <td class="num dim">{{ fmt(it.system) }}</td>
                 <td class="num strong up">{{ fmtSigned(it.diff) }}</td>
                 <td class="num up">{{ pct(yieldOf(it)) }}</td>
-                <td class="num dim">{{ (it.lastUpdate || '').slice(5) || '—' }}</td>
+                <td class="num dim">{{ (it.rechecked ? it.thLastUpdate : it.lastUpdate || '').slice(5) || '—' }}</td>
               </tr>
             </tbody>
           </table>
         </div>
+        <!-- 主表全空：复核后所有条目都不再是正差价。状态卡必须出现——冒烟与布局体检的
+             就绪判定要求主表行或状态卡至少有其一 -->
+        <div v-else class="state-card">
+          <p>按交易行现价复核后，当前没有正差价的物品。</p>
+          <p class="dim">上游条目已全部归入下方「已不再倒挂」分组。</p>
+        </div>
+
+        <!-- 已不再倒挂：复核后差价不为正的条目，默认收起。表格必须套在本组件的
+             .tbl-scroll 里——CollapseCol 的卡片与内容层都是 overflow hidden，表格直接
+             放进去会在窄屏被卡片裁掉而且滚不到 -->
+        <div v-if="goneRows.length" class="gone-wrap">
+          <CollapseCol :open="goneOpen" label="已不再倒挂" :note="`${goneRows.length} 项 · 按交易行现价复核，差价已不为正`" @toggle="goneOpen = !goneOpen">
+            <div class="gone-body">
+              <div class="tbl-scroll">
+                <table class="tbl">
+                  <thead>
+                    <tr>
+                      <th>物品</th>
+                      <th class="num">品级</th>
+                      <th class="num">现价</th>
+                      <th class="num">战备价</th>
+                      <th class="num">差价</th>
+                      <th class="num">收益率</th>
+                      <th class="num">更新</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="it in goneRows" :key="it.objectId + it.name" class="gone-row">
+                      <td>
+                        <span class="it-cell">
+                          <span class="icw" :style="{ '--gd': gradeVar(it.grade) }">
+                            <span class="ic-ph" aria-hidden="true">{{ (it.categoryCn || it.category || '—').slice(0, 1) }}</span>
+                            <img v-if="it.pic" class="ic" :src="picThumb(it.pic, 96)" alt="" loading="lazy" decoding="async" @load="imgReady" @error="hideImg">
+                          </span>
+                          <span class="it-name">
+                            <span class="it-title">{{ it.name }}</span>
+                            <span class="it-sub dim">
+                              <span class="sub-cat">{{ it.categoryCn || it.category }}<template v-if="it.subcategory"> · {{ it.subcategory }}</template></span>
+                              <span v-if="it.changed" class="chg-flag" :title="changedTip(it)">现价已变动</span>
+                              <span class="sub-diff">{{ fmtSigned(it.diff) }}</span>
+                            </span>
+                          </span>
+                        </span>
+                      </td>
+                      <td class="num"><span class="grade-dot" :style="{ color: gradeVar(it.grade) }">{{ it.grade ?? '—' }}</span></td>
+                      <td class="num" :title="changedTip(it)">{{ fmt(it.current) }}</td>
+                      <td class="num dim">{{ fmt(it.system) }}</td>
+                      <td class="num">{{ fmtSigned(it.diff) }}</td>
+                      <td class="num">{{ pct(yieldOf(it)) }}</td>
+                      <td class="num dim">{{ (it.rechecked ? it.thLastUpdate : it.lastUpdate || '').slice(5) || '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </CollapseCol>
+        </div>
         <p class="dim foot-note">
-          战备价与差价为上游（moligod preparedness-valuation）小时级透传；「收益率」为本站派生
+          战备价与上游差价为 moligod preparedness-valuation 小时级透传；现价、差价与收益率在交易行快照（moligod trade-house-snapshot）的现价更新后按其重算，「收益率」为本站派生
           （差价 / 现价）。战备值口径以游戏内实际结算为准，本表仅供参考，不构成任何建议。
         </p>
       </div>
@@ -229,15 +368,24 @@ onBeforeUnmount(() => {
 }
 .it-name { display: flex; flex-direction: column; min-width: 0; }
 .it-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx); }
-.it-sub { font-size: var(--fs-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 物品副行改成弹性布局：品类文字可收缩并省略号截短，「现价已变动」标记与差价徽值
+   不收缩、保持完整。窄屏下品类文字可能被截到很短，标记与差价优先保住 */
+.it-sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-2xs); }
+.sub-cat { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chg-flag { flex: none; font-family: var(--mono); color: var(--warn); }
 /* 手机端行内主指标：720px 宽表在窄屏必然横滚，差价/战备价/收益率/更新四列折叠区外，
    页名主打的「差价」首屏零可见——副行尾内嵌差价徽值（ok 绿 + mono，fmtSigned 带
    + 号）兜底，扫行名即得主指标，不必来回横滚。断点与渐隐块同为 789：横滚必然区
    才露出；宽屏表格完整展开、差价列在场，行内副本隐藏不重复 */
-.sub-diff { display: none; font-family: var(--mono); margin-left: 6px; }
+.sub-diff { display: none; flex: none; font-family: var(--mono); }
 @media (max-width: 789px) {
   .sub-diff { display: inline; }
 }
+/* 已不再倒挂分组：卡片与内边距之外不另写宽度或滚动样式，横向滚动全部交给槽内
+   .tbl-scroll 的既有规则；行内文字整体置灰，表示差价已不为正 */
+.gone-wrap { margin-top: var(--sp-3); }
+.gone-body { padding: var(--sp-3) var(--sp-2) var(--sp-4); }
+.gone-row td, .gone-row .it-title { color: var(--faint); }
 .up { color: var(--ok); }
 .dim { color: var(--faint); }
 .strong { color: var(--tx-strong); }

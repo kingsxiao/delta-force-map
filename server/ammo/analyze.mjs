@@ -36,6 +36,10 @@
    上游小时级滞后实测 ≤2h）判 WAIT「数据过期」——上游断供/服务停机后曲线
    停在旧体制时，不再拿旧分位评当前现价（2026-10-28 断供 42h 实例：现价已
    跌 13%+ 而 slope48 还是 10 月底的，BUY 全被幻影特征挡死）。
+   平线护栏：7 天曲线全程同价时分位恒为 1，会被误判成 SELL（2026-11 雷达
+   榜单「鎏金卡牌」168 点全是 197787），改判 WAIT「价格无波动」且 rank 置空；
+   排在时效护栏之后，「数据过期」优先。平线曲线本身完整，分位数、周区间、
+   目标挂卖、利差、涨跌幅照常给出，只不带 slope48 与 buyBlockers。
    注意：历史统计不代表未来；生产曲线窗口 7 天，全部特征在窗口内可算。
    ============================================================ */
 
@@ -120,8 +124,8 @@ function curveKeyEpochMs(key) {
  *   （analyzeMarket 注入；注入且曲线末端距今 > CURVE_MAX_AGE_H 时判「数据过
  *   期」WAIT——断供/停机后的旧曲线不算今天的市场体制。缺省不判：单弹调用、
  *   回测与旧调用方零改动）
- * @returns 分析结果对象（signal 为 WAIT 且 rank 为 null 表示数据不足或数据过期，
- *   reason 字段区分）
+ * @returns 分析结果对象（signal 为 WAIT 且 rank 为 null 表示数据不足、数据过期
+ *   或价格无波动，reason 字段区分）
  */
 export function analyzeItem(raw, ctx = {}) {
   const name = raw.itemName
@@ -164,6 +168,17 @@ export function analyzeItem(raw, ctx = {}) {
       return { ...base, rank: null, signal: 'WAIT', reason: '数据过期' }
     }
   }
+
+  // 平线护栏：7 天曲线全程同价时，percentileRank 把全部点都计入，分位恒为 1，
+  // 下方会判成 SELL（2026-11 雷达榜单的「鎏金卡牌」168 个点全是 197787，页面
+  // 显示「卖出」和「100%」）。现价偏离平线时（子弹的目录价、雷达的分钟尾点
+  // 高于或低于小时曲线）同样算平线：现价刚离开平线的那一两个小时里 slope48
+  // 还读不到这次变动，原判定会把冲高误读成「动能转弱」而催卖。判定放在时效
+  // 护栏之后，是为了让「数据过期」优先。平线曲线本身是完整的，所以这里不提前
+  // 返回：分位数、周区间、目标挂卖、利差、涨跌幅照常计算，下方只把 rank 置空、
+  // signal 固定为 WAIT 并带上 reason；不带 slope48（平线弹不进全市场斜率中位）
+  // 与 buyBlockers（rank 为空，没有关注带）。
+  const flat = prices.every((p) => p === prices[0])
 
   const sorted = [...prices].sort((a, b) => a - b)
   const p10 = quantile(sorted, 0.1)
@@ -214,24 +229,29 @@ export function analyzeItem(raw, ctx = {}) {
   ]
   if (mktSlope48 != null) buyGates.push(['mkt', mktOK]) // 单弹调用无 ctx：不设限也不进 blockers
 
+  // 平线弹跳过买卖判定：分位对它没有意义，signal 固定为 WAIT（返回时带 reason）
   let signal = 'WAIT'
-  if (rank >= RULES.SELL_RANK_MIN && !(RULES.SELL_GUARD && slope48 > RULES.SELL_SLOPE_MAX)) signal = 'SELL'
-  else if (rank <= RULES.BUY_RANK_MAX && buyGates.every(([, ok]) => ok)) signal = 'BUY'
-  if (signal === 'WAIT' && rank <= RULES.WATCH_RANK_MAX) signal = 'WATCH'
+  if (!flat) {
+    if (rank >= RULES.SELL_RANK_MIN && !(RULES.SELL_GUARD && slope48 > RULES.SELL_SLOPE_MAX)) signal = 'SELL'
+    else if (rank <= RULES.BUY_RANK_MAX && buyGates.every(([, ok]) => ok)) signal = 'BUY'
+    if (signal === 'WAIT' && rank <= RULES.WATCH_RANK_MAX) signal = 'WATCH'
+  }
   // 关注带内（rank≤WATCH_RANK_MAX）未过门槛的 key 列表：BUY 为空数组；带外不带
   // 字段（JSON 序列化自动省略——162 弹全量携带是白送的体积）。页面据此渲染
   // 「差一步」候选差距文案，与上方判定永不漂移
-  const buyBlockers = rank <= RULES.WATCH_RANK_MAX
+  const buyBlockers = !flat && rank <= RULES.WATCH_RANK_MAX
     ? buyGates.filter(([, ok]) => !ok).map(([k]) => k)
     : undefined
 
   return {
     ...base,
-    rank,
+    // 平线护栏：rank 置空；不带 slope48 而改带 reason——analyzeMarket 只收集
+    // 有限的 slope48，不带就不进全市场斜率中位
+    rank: flat ? null : rank,
     p10, p25, p50, p75, p90,
     p75Local,
     weekHigh, weekLow,
-    slope48,
+    ...(flat ? { reason: '价格无波动' } : { slope48 }),
     lowAgeH,
     bounceOffLow,
     chg24h,
@@ -272,7 +292,8 @@ export const RULES_VIEW_KEYS = [
  * 两遍过：第一遍逐弹算特征并收集 slope48，取全弹中位作市场体制读数；
  * 第二遍带 ctx 逐弹判定 BUY（BUY_MKT_SLOPE_MIN 门槛）。两遍都注入当前时钟
  * （CURVE_MAX_AGE_H 时效护栏）：过期弹第一遍即 WAIT「数据过期」，不再进
- * slope48 中位——旧体制不污染市场读数。
+ * slope48 中位——旧体制不污染市场读数。平线弹判 WAIT「价格无波动」且不带
+ * slope48，同样不进 slope48 中位。
  * @returns {{version:string, fetchedAt:string, generatedAt:string, items:Array,
  *            signals:{buy:Array, sell:Array, watch:Array}, stats:object, rules:object}}
  */

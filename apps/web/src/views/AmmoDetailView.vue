@@ -69,6 +69,21 @@ const ruleNum = (k, d) => (Number.isFinite(rules.value[k]) ? rules.value[k] : d)
 const buyRankPct = computed(() => Math.round(ruleNum('BUY_RANK_MAX', 0.2) * 100))
 const watchRankPct = computed(() => Math.round(ruleNum('WATCH_RANK_MAX', 0.35) * 100))
 const sellRankPct = computed(() => Math.round(ruleNum('SELL_RANK_MIN', 0.8) * 100))
+
+/* ---------- 分位为空时的图例：原因随条目走，不写死 ----------
+   同一份 market.json 里 rank 为空有三种原因（数据不足 / 数据过期 / 价格无波动），
+   7 天曲线完整的平线弹也在其中——对它说「曲线不足 2 天」是错的。文案按键取，
+   条目缺 reason 或出现未知原因时退回原文案，与页头徽章的兜底「数据不足」一致 */
+const RANK_NULL_LEGEND = {
+  数据不足: '曲线不足 2 天，暂无分位',
+  数据过期: '曲线末端停在断供或停机之前，是旧价格，暂不给出分位',
+  价格无波动: '7 天价格没有变化，没有高低之分，不给出分位',
+}
+const rankLegend = computed(() => {
+  const it = item.value
+  if (!it || it.rank != null) return ''
+  return RANK_NULL_LEGEND[it.reason] ?? RANK_NULL_LEGEND.数据不足
+})
 /* 官方均价偏离告警阈值（服务端同款 0.15，非 rules 成员） */
 const OFFICIAL_DEV_WARN = 0.15
 const versionLabel = computed(() => formatVersionLabel(snap.value?.version))
@@ -288,7 +303,7 @@ onUnmounted(() => {
             <p v-if="item.rank != null" class="rp-legend">
               现价在 7 天价格区间的位置 · 刻度：≤{{ buyRankPct }}% 买入 · ≤{{ watchRankPct }}% 关注 · ≥{{ sellRankPct }}% 卖出
             </p>
-            <p v-else class="rp-legend">曲线不足 2 天，暂无分位</p>
+            <p v-else class="rp-legend">{{ rankLegend }}</p>
           </div>
         </section>
 

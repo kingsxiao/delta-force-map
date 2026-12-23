@@ -6,7 +6,7 @@
         尖峰离群 / 空输入
      ② buildRadarItem 适配层：BUY·SELL 信号命中（复用 analyze 分位回归）、
         分钟尾点作现价、moligod 曲线过短回退榜单曲线、税后字段缺失走
-        15% 兜底税率
+        15% 兜底税率、168 点同价判 WAIT「价格无波动」
      ③ 双源异常门：中位偏差 >15% → anomaly 且 signal 压制 WAIT，
         rawSignal 保留原判定（通知层只见 WAIT，天然不触发）
      ④ deriveVersion：跨物品取曲线最新点键的最大 12 位版本
@@ -48,6 +48,14 @@ const V2_BUY = KEYS.map((k, i) => {
 })
 /** v2 SELL 形态：0..47 线性爬升 60→150（退出 48h 斜率窗）→ 其后高位横盘 ±0.5（动能走弱） */
 const V2_SELL = KEYS.map((k, i) => [k, i < 48 ? 60 + (90 * i) / 47 : 150 + (i % 2 ? 0.5 : -0.5)])
+
+/** 168 个小时键、价格全同——复现 2026-11 雷达榜单里「鎏金卡牌」的形态（168 点全是 197787） */
+const KEYS168 = Array.from({ length: 168 }, (_, i) => {
+  const d = new Date(Date.UTC(2026, 9, 1) + i * 3600 * 1000)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}00`
+})
+const V2_FLAT = KEYS168.map((k) => [k, 197787])
 const hiItem = (prices, { name = '测试物资', grade = 5, type = 'props' } = {}) => ({
   objectName: name,
   itemGrade: grade,
@@ -121,6 +129,15 @@ check('buildRadarItem：数据不足（<24 点）→ WAIT 且 rank 为 null', ()
   const short = V2_BUY.slice(0, 12)
   const it = buildRadarItem(hiItem(short), { moliCurve: short, minuteTail: 100 })
   assert(it.signal === 'WAIT' && it.rank === null, `signal=${it.signal} rank=${it.rank}`)
+})
+
+check('buildRadarItem：168 点同价（鎏金卡牌形态）判 WAIT「价格无波动」，rank 为 null，不再误判 SELL', () => {
+  const it = buildRadarItem(hiItem(V2_FLAT, { name: '鎏金卡牌' }), { moliCurve: V2_FLAT, minuteTail: 197787 })
+  assert(it.signal === 'WAIT' && it.rawSignal === 'WAIT', `平线不应判 SELL，实际 signal=${it.signal} rawSignal=${it.rawSignal}（rank=${it.rank} slope=${it.slope48}）`)
+  assert(it.rank === null && it.reason === '价格无波动', `rank=${it.rank} reason=${it.reason}`)
+  assert(it.curveSource === 'moligod' && it.curve.length === 168 && it.anomaly === false, '平线不影响曲线源与双源判定')
+  assert(it.weekLow === 197787 && it.weekHigh === 197787 && !('slope48' in it),
+    `平线曲线完整，应带周区间（雷达页区间列）而不带 slope48，实际 ${it.weekLow}~${it.weekHigh} slope48=${it.slope48}`)
 })
 
 check('deriveVersion：取全部曲线最新点键的最大值', () => {
