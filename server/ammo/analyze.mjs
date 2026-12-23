@@ -36,6 +36,9 @@
    上游小时级滞后实测 ≤2h）判 WAIT「数据过期」——上游断供/服务停机后曲线
    停在旧体制时，不再拿旧分位评当前现价（2026-10-28 断供 42h 实例：现价已
    跌 13%+ 而 slope48 还是 10 月底的，BUY 全被幻影特征挡死）。
+   平线护栏：7 天曲线全程同价（曲线最高价与最低价相等）时 percentileRank 分位恒为 1，
+   会被判成 SELL——雷达榜单的「鎏金卡牌」（168 点全是 197787）即此实例，
+   改判 WAIT「价格无波动」，rank 置 null，形状与「数据不足」「数据过期」一致。
    注意：历史统计不代表未来；生产曲线窗口 7 天，全部特征在窗口内可算。
    ============================================================ */
 
@@ -120,8 +123,8 @@ function curveKeyEpochMs(key) {
  *   （analyzeMarket 注入；注入且曲线末端距今 > CURVE_MAX_AGE_H 时判「数据过
  *   期」WAIT——断供/停机后的旧曲线不算今天的市场体制。缺省不判：单弹调用、
  *   回测与旧调用方零改动）
- * @returns 分析结果对象（signal 为 WAIT 且 rank 为 null 表示数据不足或数据过期，
- *   reason 字段区分）
+ * @returns 分析结果对象（signal 为 WAIT 且 rank 为 null 表示数据不足、数据过期
+ *   或价格无波动，reason 字段区分）
  */
 export function analyzeItem(raw, ctx = {}) {
   const name = raw.itemName
@@ -164,6 +167,14 @@ export function analyzeItem(raw, ctx = {}) {
       return { ...base, rank: null, signal: 'WAIT', reason: '数据过期' }
     }
   }
+
+  // 平线护栏：7 天曲线全程同价（最高价与最低价相等）时，percentileRank 把全部
+  // 点计入（每点都 ≤ 现价），分位恒为 1，会落进下方 SELL 判定——7 天没有
+  // 任何波动的物品不该催卖。现价偏离平线（子弹的目录价、雷达的分钟尾点高于
+  // 或低于小时曲线）时同样走这条分支：现价刚离开平线的那一两个小时里
+  // slope48 还读不到这次变动，原判定会把冲高误读成「动能转弱」而催卖。
+  // 放在时效护栏之后：曲线同时过期时仍按「数据过期」优先报告。
+  if (prices.every((p) => p === prices[0])) return { ...base, rank: null, signal: 'WAIT', reason: '价格无波动' }
 
   const sorted = [...prices].sort((a, b) => a - b)
   const p10 = quantile(sorted, 0.1)
@@ -272,7 +283,8 @@ export const RULES_VIEW_KEYS = [
  * 两遍过：第一遍逐弹算特征并收集 slope48，取全弹中位作市场体制读数；
  * 第二遍带 ctx 逐弹判定 BUY（BUY_MKT_SLOPE_MIN 门槛）。两遍都注入当前时钟
  * （CURVE_MAX_AGE_H 时效护栏）：过期弹第一遍即 WAIT「数据过期」，不再进
- * slope48 中位——旧体制不污染市场读数。
+ * slope48 中位——旧体制不污染市场读数。平线弹（价格无波动）同样在第一遍
+ * 就提前返回，不带 slope48，不进市场中位。
  * @returns {{version:string, fetchedAt:string, generatedAt:string, items:Array,
  *            signals:{buy:Array, sell:Array, watch:Array}, stats:object, rules:object}}
  */
