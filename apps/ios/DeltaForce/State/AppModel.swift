@@ -58,6 +58,17 @@ final class AppModel {
             radar.pollInterval = interval
             craft.pollInterval = interval
         }
+        // SSE 断线重连成功后对雷达与制造两路各补拉一次：hello 只携带行情版本，
+        // 断线期间这两路漏掉的落盘事件经这次补拉找回，不用等下一轮轮询。
+        // 冷启动与回前台是从 connecting 直接到 live，不触发这里（LiveChannel 文档注释同口径）
+        channel.onReconnected = { [weak self] in
+            guard let self else { return }
+            Task {
+                async let radarRefresh: Void = radar.refresh()
+                async let craftRefresh: Void = craft.refresh()
+                _ = await (radarRefresh, craftRefresh)
+            }
+        }
         market.onSnapshot = { [weak self] snap in
             guard let self else { return }
             Task { await self.notifications.process(snapshot: snap, enabled: self.settings.settings.notificationsEnabled) }
@@ -118,9 +129,12 @@ final class AppModel {
                 if await auth.retryRestoreIfNeeded() {
                     await syncUserData()
                 }
-                await market.refresh()
-                await radar.refresh()
-                await craft.refresh()
+                // 三路同时发起、一起等完（原先逐路 await，弱网下最长串行等三个超时）；
+                // 各路的 isLoading 与 lastError 仍由 FeedModel.refresh 自己管理
+                async let marketRefresh: Void = market.refresh()
+                async let radarRefresh: Void = radar.refresh()
+                async let craftRefresh: Void = craft.refresh()
+                _ = await (marketRefresh, radarRefresh, craftRefresh)
             }
         case .background:
             channel.stop()

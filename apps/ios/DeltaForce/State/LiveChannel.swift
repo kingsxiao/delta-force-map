@@ -1,6 +1,7 @@
 // LiveChannel.swift — 实时通道编排：先探 /health（与网页端 gate 一致），探到才连 SSE
 // 探不到 → unavailable，每 5 分钟再探（期间 FeedModel 按 60s 轮询兜底）；
 // SSE 断线由 SSEClient 自带指数退避重连，这里只映射状态给 UI。
+// 重连成功经 onReconnected 通知上层补拉。
 import DeltaForceCore
 import Foundation
 import Observation
@@ -17,6 +18,11 @@ final class LiveChannel {
         case unavailable
 
         var isLive: Bool { self == .live }
+
+        var isReconnecting: Bool {
+            if case .reconnecting = self { return true }
+            return false
+        }
 
         var label: String {
             switch self {
@@ -37,6 +43,8 @@ final class LiveChannel {
 
     var onEvent: ((LiveEvent) -> Void)?
     var onStateChange: ((State) -> Void)?
+    /// 上一态是重连中、新态是实时推送时回调一次；冷启动与回前台是从 connecting 直接到 live，不触发。
+    var onReconnected: (() -> Void)?
 
     private var task: Task<Void, Never>?
     private let reprobeInterval: Duration = .seconds(300)
@@ -83,7 +91,9 @@ final class LiveChannel {
 
     private func set(_ s: State) {
         guard state != s else { return }
+        let reconnected = state.isReconnecting && s == .live
         state = s
         onStateChange?(s)
+        if reconnected { onReconnected?() }
     }
 }

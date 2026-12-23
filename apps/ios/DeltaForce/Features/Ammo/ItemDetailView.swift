@@ -109,8 +109,10 @@ struct ItemDetailView: View {
         // 详情可下拉刷新（§4.2-4）：只是调用既有方法，与列表页手势心智一致；
         // 二分触感（§5）——两路都失败才算失败（单路活着，页面数据仍可跟随）
         .refreshable {
-            await app.market.refresh()
-            await app.radar.refresh()
+            // 两路同时发起、一起等完（原先逐路 await，弱网下下拉手势要等两个超时才收起）
+            async let marketRefresh: Void = app.market.refresh()
+            async let radarRefresh: Void = app.radar.refresh()
+            _ = await (marketRefresh, radarRefresh)
             if app.market.lastError != nil, app.radar.lastError != nil {
                 refreshErrTick += 1
             } else {

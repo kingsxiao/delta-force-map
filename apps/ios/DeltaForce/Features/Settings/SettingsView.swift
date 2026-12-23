@@ -97,10 +97,11 @@ struct SettingsView: View {
                         refreshing = true
                         Task {
                             // 三路快照同刷（与 handleScenePhase(.active) 同口径）：
-                            // 制造页首拉失败后也能从这里补拉
-                            await app.market.refresh()
-                            await app.radar.refresh()
-                            await app.craft.refresh()
+                            // 制造页首拉失败后也能从这里补拉；三路同时发起、一起等完
+                            async let marketRefresh: Void = app.market.refresh()
+                            async let radarRefresh: Void = app.radar.refresh()
+                            async let craftRefresh: Void = app.craft.refresh()
+                            _ = await (marketRefresh, radarRefresh, craftRefresh)
                             refreshing = false
                             // 成功侧 refresh 会清掉自身 lastError，完成后判三路即成败二分
                             if app.market.lastError != nil || app.radar.lastError != nil || app.craft.lastError != nil {
