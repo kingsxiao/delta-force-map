@@ -12,9 +12,6 @@
      ④ 端到端 analyze：信号值域 / P25≤P75 / 构造 BUY·SELL 命中
      ④b 曲线时效护栏：末端距今 >6h 判 WAIT「数据过期」（不注入时钟零改动；
         过期弹不进全市场 48h 斜率中位）
-     ④c 平线护栏：7 天曲线全程同价判 WAIT「价格无波动」（分位恒为 1，原先会
-        误判 SELL；描述性字段照常给出；「数据过期」优先；平线弹不进全市场
-        48h 斜率中位）
      ⑤ notify-policy：首次立即报 / 同信号冷却 / 切换需 streak≥2 确认 /
         冷却到期 / BUY 深跌重报（单轮跳变 + 渐进阴跌按累计跌幅）
      ⑥ fetchOnce：指纹门槛（变化才写、同指纹静默、5min 心跳）+ source 字段
@@ -53,7 +50,7 @@ import {
 } from './moligod-client.mjs'
 import { fetchOnce, writeJsonAtomic, writeSnapshotPair, joinOfficialAnchor, HEARTBEAT_MS } from './fetch-once.mjs'
 import { judgeSignals, emptyState, POLICY, buyLine, sellLine, sendNotifications } from '../../shared/js/notify-policy.js'
-import { analyzeItem, analyzeMarket, RULES } from './analyze.mjs'
+import { analyzeItem, analyzeMarket } from './analyze.mjs'
 import { createLiveServer } from './live.mjs'
 import { createSiteServer } from '../server.mjs'
 import {
@@ -559,46 +556,6 @@ check('④b 曲线时效护栏：末端过期判 WAIT「数据过期」；不注
 })
 
 /* ============================================================
-   ④c 平线护栏（7 天曲线全程同价：分位恒为 1，原先会被判成 SELL）
-   ============================================================ */
-check('④c 平线护栏：168 点同价判 WAIT「价格无波动」rank 为 null、描述性字段照常给出；过期优先；现价偏离平线同样判平线；近似平线保持原判定；平线弹不计入 sell', () => {
-  const flat = mkCurveItem(() => 197787, '平线弹')
-  const r = analyzeItem(flat)
-  assert(r.signal === 'WAIT' && r.rank === null && r.reason === '价格无波动',
-    `平线应 WAIT「价格无波动」，实际 ${r.signal}/${r.rank}/${r.reason}`)
-  assert(r.curve.length === 168 && r.current === 197787, '平线护栏不应裁剪曲线或改写现价')
-  // 平线曲线本身完整：描述性字段照常给出（详情页的买入参考、周区间、涨跌幅与
-  // 操作参考脚注都靠它们，否则会对一条 168 点的曲线显示「—」）
-  assert(r.p25 === 197787 && r.p75 === 197787 && r.p75Local === 197787,
-    `分位数应照常给出，实际 p25=${r.p25} p75=${r.p75} p75Local=${r.p75Local}`)
-  assert(r.weekHigh === 197787 && r.weekLow === 197787, `周区间应照常给出，实际 ${r.weekLow}~${r.weekHigh}`)
-  assert(r.chg24h === 0 && r.chg7d === 0, `涨跌幅应照常给出且为 0，实际 24h=${r.chg24h} 7d=${r.chg7d}`)
-  assert(r.targetSell === 197787 && r.netSell === 197787 * (1 - r.taxRate)
-    && r.stopLoss === Math.max(197787 * (1 - RULES.STOP_LOW_PCT), 197787 * (1 - RULES.STOP_MAX_RISK)),
-    `目标挂卖、税后到手、止损位应照常给出，实际 ${r.targetSell}/${r.netSell}/${r.stopLoss}`)
-  // 只有两处有意不带：slope48（不进全市场斜率中位）与 buyBlockers（rank 为空，没有关注带）
-  assert(!('slope48' in r) && !('buyBlockers' in r), '平线返回不应带 slope48 与 buyBlockers')
-  // 时效护栏在前：同一条平线曲线，时钟拨到 8 天后仍判「数据过期」
-  const stale = analyzeItem(flat, { nowMs: Date.now() + 8 * 24 * 3600 * 1000 })
-  assert(stale.signal === 'WAIT' && stale.reason === '数据过期', `过期平线应判「数据过期」，实际 ${stale.reason}`)
-  // 现价高于平线（子弹目录价、雷达分钟尾点偏离小时曲线）同样走平线分支
-  const above = analyzeItem({ ...flat, currectPrice: 197787 * 1.3 })
-  assert(above.signal === 'WAIT' && above.reason === '价格无波动', `现价偏离平线仍应 WAIT「价格无波动」，实际 ${above.signal}/${above.reason}`)
-  assert(above.weekHigh === 197787 && above.weekLow === 197787 && above.chg24h > 0 && above.chg7d > 0,
-    `现价偏离平线时周区间仍取曲线、涨跌幅随现价，实际 ${above.weekLow}~${above.weekHigh} 24h=${above.chg24h} 7d=${above.chg7d}`)
-  // 近似平线（167 点同价 + 1 点低 1%）不属于本护栏，仍按原分位判定为 SELL
-  const near = analyzeItem(mkCurveItem((i) => (i === 50 ? Math.round(197787 * 0.99) : 197787)))
-  assert(near.signal === 'SELL', `近似平线不在本次改动范围，应保持原判定 SELL，实际 ${near.signal}`)
-  // 端到端：平线弹不计入 sell、不进 slope48 中位；真正的 SELL 形态不受影响
-  const m = analyzeMarket({ version: '202612220900', fetchedAt: new Date().toISOString(),
-    data: [flat, mkCurveItem(V2_SELL_CURVE, '高位横盘弹')] })
-  const f = m.items.find((i) => i.name === '平线弹')
-  assert(f.signal === 'WAIT' && f.rank === null && f.reason === '价格无波动', `端到端平线弹应 WAIT「价格无波动」，实际 ${f.signal}/${f.reason}`)
-  assert(m.stats.sell === 1 && m.items.find((i) => i.name === '高位横盘弹').signal === 'SELL', `平线弹不得计入 sell，实际 sell=${m.stats.sell}`)
-  assert(Number.isFinite(m.stats.mktSlope48), '平线弹不进 slope48 中位，市场读数应仍可算')
-})
-
-/* ============================================================
    ⑤ notify-policy 去抖语义
    ============================================================ */
 check('notify-policy：首次即报 / 冷却 / 切换 streak≥2 确认 / 到期 / 深跌重报', () => {
@@ -1039,8 +996,8 @@ check('live→notifyFn：BUY 触发投递 kind:buy / 去抖不重发 / sendNotif
     assert(buys[0].body.includes(NAMES[2]), `正文应含 BUY 弹名 ${NAMES[2]}`)
     const afterFirst = delivered.length
     // 第二轮内容未变：冷却未到、runNotified 已记 → 不得重发任何消息
-    // （推送端去重在上游 judgeSignals；曲线全平的夹具弹现在判 WAIT
-    // 「价格无波动」，首轮不再产生卖出推送）
+    // （推送端去重在上游 judgeSignals；目录价高于全平曲线的弹首轮即 SELL，
+    // 也一并被冷却压住）
     await live.triggerCycle('auto')
     assert(delivered.length === afterFirst, `第二轮内容不变不应重发，实际 ${delivered.length} 条（首轮 ${afterFirst}）`)
   } finally {

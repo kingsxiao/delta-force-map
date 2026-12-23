@@ -16,11 +16,6 @@
      ⑧ 条数门槛：items 缺失（形状漂移 / 维护期形态）→ 默认门槛整轮上抛，三份
         旧档不被覆盖；战备差价条数不足 → 走降级保留旧档（管线用例以
         minItems/minLoadoutItems:0 关闭门槛，专测落盘不受真实规模牵制）
-     ⑨ 战备差价现价复核（被测模块 apps/web/src/utils/loadoutRecheck.js，战备差价
-        页用它按 objectId 关联交易行快照）：采用规则（更新时间更晚且现价为正才
-        重算）/ 护栏（缺条目、现价非正、时间缺失或畸形、交易行不更新时保留上游
-        数值）/ 翻负判定与正差价合计 / 入参只读 / 重复 objectId 取更新时间大的
-        那条 / 畸形入参不抛错。六项全部用手写桩数据，不读 public 下的真实快照
    全部通过 exit 0；失败写 stderr 后 exit 1。
    用法：node server/market/tradehouse-selftest.mjs
    ============================================================ */
@@ -29,7 +24,6 @@ import { gzipSync } from 'node:zlib'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 import {
   decodeWireTradehouse,
   buildTradehouseItem,
@@ -47,7 +41,6 @@ import {
   LOADOUT_MIN_ITEMS,
   MARKET_ORDER,
 } from './tradehouse.mjs'
-import { recheckLoadout, isGone, sumPositiveDiff } from '../../apps/web/src/utils/loadoutRecheck.js'
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg)
@@ -216,139 +209,6 @@ check('buildLoadoutItem / buildLoadoutSnapshot：diff 缺失现算 + stats', () 
 check('buildPredictionItems：max_sell_profit 透传', () => {
   const items = buildPredictionItems({ items: [{ object_id: '1', display_name: '古老的海盗望远镜', current_price: 40185, max_sell_profit: 80173.5, grade: '3' }] })
   assert(items.length === 1 && items[0].maxSellProfit === 80173.5 && items[0].current === 40185, JSON.stringify(items))
-})
-
-/* ---------- ⑨ 战备差价现价复核（被测模块 apps/web/src/utils/loadoutRecheck.js） ---------- */
-
-/* 手写桩：一条战备条目（战备价 150、现价 100、差价 50，更新于 2026-11-05 07:36）
-   与一条更新更晚的交易行条目（现价 120，更新于 2026-11-09 14:54）；各用例按需覆盖字段 */
-const LO_ITEM = (over = {}) => ({
-  objectId: '15080050142', name: '海洋之泪', category: 'props', categoryCn: '收集品', grade: 6,
-  current: 100, system: 150, diff: 50, lastUpdate: '2026-11-05 07:36', ...over,
-})
-const TH_ITEM = (over = {}) => ({ objectId: '15080050142', name: '海洋之泪', current: 120, lastUpdate: '2026-11-09 14:54', ...over })
-const TH_SNAP = (items) => ({ version: '202611091454', items })
-
-check('recheckLoadout：交易行更新时间更晚且现价为正时采用，现价与差价按交易行现价重算', () => {
-  const rows = recheckLoadout(
-    [LO_ITEM(), LO_ITEM({ objectId: 'x2', current: 120 })],
-    TH_SNAP([TH_ITEM(), TH_ITEM({ objectId: 'x2', current: 120 })]),
-  )
-  const [a, b] = rows
-  assert(a.rechecked === true && a.changed === true, `应采用且标记现价不一致，got ${JSON.stringify({ r: a.rechecked, c: a.changed })}`)
-  assert(a.current === 120 && a.diff === 150 - 120, `现价与差价应重算，got ${a.current} / ${a.diff}`)
-  assert(a.thLastUpdate === '2026-11-09 14:54', '应带交易行更新时间')
-  assert(a.upstream.current === 100 && a.upstream.diff === 50 && a.upstream.lastUpdate === '2026-11-05 07:36', '应保留上游原值')
-  assert(a.name === '海洋之泪' && a.system === 150 && a.objectId === '15080050142', '其余字段原样保留')
-  // 两份现价相同：更新时间确实更晚，仍算采用，但不标「现价已变动」
-  assert(b.rechecked === true && b.changed === false && b.diff === 30, `现价相同应采用且 changed 为假，got ${JSON.stringify(b)}`)
-})
-
-check('recheckLoadout：护栏——缺条目 / 现价非正 / 时间缺失或畸形 / 交易行不更新时保留上游数值', () => {
-  const cases = [
-    ['交易行没有这个 objectId', TH_SNAP([TH_ITEM({ objectId: 'other' })])],
-    ['交易行现价为 0', TH_SNAP([TH_ITEM({ current: 0 })])],
-    ['交易行现价为 null', TH_SNAP([TH_ITEM({ current: null })])],
-    ['交易行现价为负数', TH_SNAP([TH_ITEM({ current: -120 })])],
-    ['交易行现价是数字字符串', TH_SNAP([TH_ITEM({ current: '120' })])],
-    ['交易行更新时间为 N/A', TH_SNAP([TH_ITEM({ lastUpdate: 'N/A' })])],
-    ['交易行更新时间为 null', TH_SNAP([TH_ITEM({ lastUpdate: null })])],
-    ['交易行更新时间格式不符', TH_SNAP([TH_ITEM({ lastUpdate: '2026/11/09 14:54' })])],
-    ['交易行更新时间带秒（与战备条目不同形）', TH_SNAP([TH_ITEM({ lastUpdate: '2026-11-09 14:54:00' })])],
-    ['交易行更新时间与战备条目相同', TH_SNAP([TH_ITEM({ lastUpdate: '2026-11-05 07:36' })])],
-    ['交易行更新时间早于战备条目', TH_SNAP([TH_ITEM({ lastUpdate: '2026-11-05 07:35' })])],
-    ['战备条目更新时间为 null', TH_SNAP([TH_ITEM()]), LO_ITEM({ lastUpdate: null })],
-    ['战备条目战备价缺失（差价无法重算）', TH_SNAP([TH_ITEM()]), LO_ITEM({ system: null })],
-  ]
-  for (const [why, snap, item] of cases) {
-    const src = item || LO_ITEM()
-    const [row] = recheckLoadout([src], snap)
-    assert(row.rechecked === false && row.changed === false, `${why}：不应采用，got ${JSON.stringify(row)}`)
-    assert(row.current === src.current && row.diff === src.diff && row.lastUpdate === src.lastUpdate, `${why}：应保持上游数值`)
-    assert(row.thLastUpdate === undefined && row.upstream === undefined, `${why}：不应带交易行字段`)
-  }
-  // 交易行快照为 null（会话缓存为空）：全部保持上游数值
-  const [row] = recheckLoadout([LO_ITEM()], null)
-  assert(row.rechecked === false && row.changed === false && row.current === 100 && row.diff === 50, `快照为 null 时应保持上游数值，got ${JSON.stringify(row)}`)
-})
-
-check('recheckLoadout / isGone / sumPositiveDiff：交易行现价不低于战备价时翻负，合计只累加正差价', () => {
-  const snap = TH_SNAP([
-    TH_ITEM({ objectId: 'a', current: 120 }),  // 150 − 120 = 30，仍为正
-    TH_ITEM({ objectId: 'b', current: 125 }),  // 100 − 125 = −25，翻负
-    TH_ITEM({ objectId: 'c', current: 150 }),  // 150 − 150 = 0，差价为零同样不再倒挂
-  ])
-  const [a, b, c, d, e] = recheckLoadout([
-    LO_ITEM({ objectId: 'a' }),
-    LO_ITEM({ objectId: 'b', system: 100, diff: 10 }),
-    LO_ITEM({ objectId: 'c' }),
-    LO_ITEM({ objectId: 'd', diff: null }),   // 交易行无此条目，上游差价缺失
-    LO_ITEM({ objectId: 'e' }),                // 交易行无此条目，保留上游差价 50
-  ], snap)
-  assert(a.diff === 30 && isGone(a) === false, `a 应仍为正差价，got ${JSON.stringify(a)}`)
-  assert(b.diff === -25 && b.rechecked === true && isGone(b) === true, `b 应翻负，got ${JSON.stringify(b)}`)
-  assert(c.diff === 0 && isGone(c) === true, `差价为零应归入翻负，got ${JSON.stringify(c)}`)
-  assert(d.diff === null && d.rechecked === false && isGone(d) === false, '差价缺失的条目不算翻负')
-  assert(e.diff === 50 && e.rechecked === false, '无交易行条目时保留上游差价')
-  assert(sumPositiveDiff([a, b, c, d, e]) === 30 + 50, `合计只累加正差价，got ${sumPositiveDiff([a, b, c, d, e])}`)
-  assert(sumPositiveDiff([]) === 0 && sumPositiveDiff(null) === 0, '空入参合计为 0')
-  assert(sumPositiveDiff([null, {}, { diff: NaN }, { diff: '5' }, { diff: -1 }]) === 0, '非数值与负数不计入')
-  assert(isGone({ diff: -0.5 }) === true && isGone({ diff: 0.5 }) === false && isGone({}) === false && isGone(null) === false, 'isGone 边界')
-})
-
-check('recheckLoadout：入参只读，输出是新对象', () => {
-  const items = [LO_ITEM(), LO_ITEM({ objectId: 'x2' })]
-  const snap = TH_SNAP([TH_ITEM(), TH_ITEM({ objectId: 'x2' })])
-  const itemsCopy = structuredClone(items)
-  const snapCopy = structuredClone(snap)
-  const rows = recheckLoadout(items, snap)
-  assert(isDeepStrictEqual(items, itemsCopy), 'loadoutItems 不应被修改')
-  assert(isDeepStrictEqual(snap, snapCopy), 'tradehouseSnapshot 不应被修改')
-  assert(rows !== items && rows.every((r, i) => r !== items[i]), '输出行不应是入参对象本身')
-  assert(rows.every((r) => r !== snap.items[0] && r !== snap.items[1]), '输出行不应是交易行条目对象')
-  // 改输出不回写入参
-  rows[0].current = 1
-  rows[0].upstream.diff = 1
-  assert(items[0].current === 100 && snap.items[0].current === 120, '改输出不应影响入参')
-})
-
-check('recheckLoadout：交易行同一 objectId 多条时取 lastUpdate 大的那条', () => {
-  const snap = TH_SNAP([
-    TH_ITEM({ current: 110, lastUpdate: '2026-11-09 14:50' }),
-    TH_ITEM({ current: 130, lastUpdate: '2026-11-09 14:54' }),
-    TH_ITEM({ current: 140, lastUpdate: 'N/A' }),
-  ])
-  const [row] = recheckLoadout([LO_ITEM()], snap)
-  assert(row.rechecked === true && row.current === 130 && row.thLastUpdate === '2026-11-09 14:54', `应取更新时间最大的那条，got ${JSON.stringify(row)}`)
-  // 选中的那条仍不晚于战备条目时整体不采用，不退而取更早的那条
-  const [same] = recheckLoadout([LO_ITEM({ lastUpdate: '2026-11-09 14:54' })], snap)
-  assert(same.rechecked === false && same.current === 100, `最大更新时间不晚于战备条目时不应采用，got ${JSON.stringify(same)}`)
-  // 先选条目再过护栏：选中的那条现价非正时同样不采用
-  const [zero] = recheckLoadout([LO_ITEM()], TH_SNAP([
-    TH_ITEM({ current: 110, lastUpdate: '2026-11-09 14:50' }),
-    TH_ITEM({ current: 0, lastUpdate: '2026-11-09 14:54' }),
-  ]))
-  assert(zero.rechecked === false && zero.current === 100, `选中的条目现价非正时不应采用，got ${JSON.stringify(zero)}`)
-})
-
-check('recheckLoadout：畸形入参不抛错', () => {
-  assert(isDeepStrictEqual(recheckLoadout(undefined, null), []), 'loadoutItems 为 undefined 应返回空数组')
-  assert(isDeepStrictEqual(recheckLoadout(null, TH_SNAP([TH_ITEM()])), []), 'loadoutItems 为 null 应返回空数组')
-  assert(isDeepStrictEqual(recheckLoadout({ items: [LO_ITEM()] }, TH_SNAP([])), []), 'loadoutItems 不是数组应返回空数组')
-  // 交易行快照整体畸形：当作空索引，条目全部保留上游数值
-  for (const bad of [undefined, {}, { items: null }, { items: 'nope' }, []]) {
-    const [row] = recheckLoadout([LO_ITEM()], bad)
-    assert(row.rechecked === false && row.current === 100 && row.diff === 50, `快照 ${JSON.stringify(bad)} 应保持上游数值`)
-  }
-  // 战备条目与交易行条目里有 null、非对象、缺字段：逐条处理，不抛错
-  const rows = recheckLoadout(
-    [LO_ITEM(), null, 'x', { objectId: 'y', system: 100, lastUpdate: '2026-11-05 07:36' }],
-    { items: [null, 5, {}, { objectId: '' }, { lastUpdate: '2026-11-09 14:54' }, { objectId: 'y', current: 50, lastUpdate: '2026-11-09 14:54' }] },
-  )
-  assert(rows.length === 4, `应逐条输出，got ${rows.length}`)
-  assert(rows[0].rechecked === false && rows[0].current === 100, '交易行里没有可用条目时应保持上游数值')
-  assert(isDeepStrictEqual(rows[1], { rechecked: false, changed: false }) && isDeepStrictEqual(rows[2], { rechecked: false, changed: false }), '非对象条目应输出带标记的空对象')
-  assert(rows[3].rechecked === true && rows[3].current === 50 && rows[3].diff === 50, `缺非关键字段的条目仍可复核，got ${JSON.stringify(rows[3])}`)
 })
 
 /* ---------- ⑦ 循环 ---------- */

@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
                   <!-- price-cell 的动态类是价格闪变 up/down（diffPriceFlash 挂类、脉冲毕摘类） -->
                   <td class="mono strong num price-cell" :class="priceFlash[i.name]">{{ fmt(i.current) }}</td>
                   <td>
-                    <span v-if="i.rank == null" class="sig wait">{{ i.reason || '数据不足' }}</span>
+                    <span v-if="i.rank == null" class="sig wait">数据不足</span>
                     <span v-else class="sig" :class="SIGNAL_META[i.signal].cls">{{ SIGNAL_META[i.signal].label }}</span>
                   </td>
                   <td class="mono num c-profit" :class="{ profit: i.profitPerRound > 0 }">
