@@ -2,10 +2,10 @@
 /* PaperView — 子弹模拟盘（复刻自 moligod「子弹模拟盘」的本地化版本）
    moligod 的模拟盘要登录存云端；我们做纯本地：本金 / 持仓 / 成交记录全存
    localStorage（key df-paper-account-v1），价格与税率实时吃子弹行情快照
-   （market.json，逐弹自带 taxRate）。成交口径（如实标注在页脚）：
+   （market.json，逐弹自带 taxRate）。成交与估值口径（如实标注在页脚）：
      · 买入 = 现价 × 数量（现金足额扣减）
      · 卖出 = 现价 × 数量 × (1 − taxRate)（模拟挂单即时成交，无滑点无深度）
-     · 浮盈按均价成本法；权益 = 现金 + Σ 持仓 × 现价
+     · 浮盈按均价成本法；持仓市值、浮盈与权益按现价卖出扣税后计：权益 = 现金 + Σ 持仓 × 现价 × (1 − taxRate)，无现价的持仓按成本计
    纯练习工具：快照价非真实成交价，历史统计不代表未来。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SkeletonView from '../components/SkeletonView.vue'
@@ -18,6 +18,8 @@ const INITIAL_CASH = 10_000_000
 const STORE_KEY = 'df-paper-account-v1'
 const TRADES_CAP = 200
 const EQUITY_CAP = 720
+/* 账户档的估值口径：持仓按「现价卖出扣税后」计价；没有这个字段的旧档是按税前现价记录的 */
+const VAL_BASIS = 'net'
 
 /* ---------- 行情快照（价格 + 税率 + 信号语境） ---------- */
 const {
@@ -34,13 +36,16 @@ const taxOf = (name) => bullets.value.find((b) => b.name === name)?.taxRate ?? 0
 
 /* ---------- 本地账户（load 一次性读入，之后全内存 + 防抖落盘） ---------- */
 function freshAccount() {
-  return { cash: INITIAL_CASH, positions: {}, trades: [], equity: [] }
+  return { cash: INITIAL_CASH, positions: {}, trades: [], equity: [], valBasis: VAL_BASIS }
 }
 function loadAccount() {
   try {
     const j = JSON.parse(localStorage.getItem(STORE_KEY))
     if (j && Number.isFinite(j.cash) && typeof j.positions === 'object') {
-      return { ...freshAccount(), ...j }
+      const merged = { ...freshAccount(), ...j }
+      // 旧档（没有 valBasis）的权益曲线按税前现价记录，每个点只存了快照版本和权益值，没有当时的现金与持仓，回算不出税后口径，所以清空后从当前重新积累；现金、持仓、成交记录原样保留
+      if (merged.valBasis !== VAL_BASIS) { merged.equity = []; merged.valBasis = VAL_BASIS }
+      return merged
     }
   } catch { /* 损坏档按新户处理 */ }
   return freshAccount()
@@ -116,7 +121,7 @@ const positions = computed(() =>
   Object.entries(acc.value.positions).map(([name, p]) => {
     const price = priceOf(name)
     const avg = p.qty > 0 ? p.cost / p.qty : 0
-    const value = Number.isFinite(price) && price > 0 ? price * p.qty : p.cost // 无价兜底按成本计（如实）
+    const value = Number.isFinite(price) && price > 0 ? price * p.qty * (1 - taxOf(name)) : p.cost // 税后市值：与 sell() 的到手金额是同一个表达式，两处必须逐字保持一致，否则浮点尾数会让显示差 1；无价兜底按成本计
     return { name, qty: p.qty, avg, price, value, pnl: value - p.cost, pnlPct: p.cost > 0 ? (value - p.cost) / p.cost : null }
   }),
 )
@@ -247,7 +252,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="acc-stats">
               <div class="acc-stat"><p class="dim acc-label">现金</p><p class="acc-v">{{ fmt(acc.cash) }}</p></div>
-              <div class="acc-stat"><p class="dim acc-label">持仓市值</p><p class="acc-v">{{ fmt(positionValue) }}</p></div>
+              <div class="acc-stat"><p class="dim acc-label">税后持仓市值</p><p class="acc-v">{{ fmt(positionValue) }}</p></div>
               <div class="acc-stat"><p class="dim acc-label">已实现盈亏</p><p class="acc-v" :class="realized >= 0 ? 'up' : 'down'">{{ fmtSigned(realized) }}</p></div>
               <div class="acc-stat">
                 <p class="dim acc-label">权益曲线</p>
@@ -340,7 +345,7 @@ onBeforeUnmount(() => {
                   <th class="num">数量</th>
                   <th class="num">均价成本</th>
                   <th class="num">现价</th>
-                  <th class="num">市值</th>
+                  <th class="num">税后市值</th>
                   <th class="num">浮盈</th>
                   <th class="num">浮盈率</th>
                 </tr>
@@ -393,6 +398,7 @@ onBeforeUnmount(() => {
 
         <p class="dim foot-note">
           模拟成交基于行情快照现价：买入按现价全额、卖出按现价 × (1 − 税率)，无滑点、无挂单深度；
+          浮盈、市值与权益按现价卖出扣除税费后计算，无现价的持仓按成本计；
           快照本身分钟级滞后。纯练习工具，历史统计不代表未来，不构成任何建议。
         </p>
       </div>
