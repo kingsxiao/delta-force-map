@@ -31,11 +31,15 @@
    items/rules，usePositions + useAccount 内聚；全表展开行「记入囤货」经
    组件 expose 的 upsert 写入，台账现价的 diffPriceFlash 闪变随迁子组件）。
    TTK 联动：全表「穿透」列按弹名映射 TTK 穿透等级（PenBadge；映射与
-   「— = 无穿透数据」口径见 src/data/ttk/ammo-market-alias.js）；进入时
-   消费 /ammo?q=弹名 深链回填搜索框（TTK 页「现价」入口）。
+   「— = 无穿透数据」口径见 src/data/ttk/ammo-market-alias.js）；/ammo?q=弹名
+   深链回填搜索框（TTK 页「现价」入口），q 是 hash query 同步的六个字段之一。
+   筛选 / 排序 / 搜索（signal / grade / dayTrade / q / sort / dir）同步进
+   /ammo 的 hash query，进入时按 query 还原（写法同 TtkView，见「筛选与排序」段），
+   筛好的列表可直接分享链接。
    手机端动线（≤680px，--bp-mobile 同源断点）：点行 / 点卖出迷你卡不再
    就地展开（面板嵌横向滚动容器，窄屏不可用），改跳 /ammo/item/:name
-   独立详情页（AmmoDetailView，返回即回全表）；桌面 ≥681px 保留行内展开。
+   独立详情页（AmmoDetailView，返回即回全表：行情页会重新挂载，筛选 / 排序 / 搜索
+   由 hash query 还原，表内滚动位置不保留）；桌面 ≥681px 保留行内展开。
    口径脚注组（口径/官方均价/军需处折算/预计卖出）抽为 ./ammo/ItemNotes.vue
    （文案单一源 ./ammo/etaLine.js），展开行与详情页共用。
    ============================================================ */
@@ -420,6 +424,53 @@ function clearFilters() {
   state.q = ''
 }
 
+/* ---------- hash query 同步：signal / grade / dayTrade / q / sort / dir ----------
+   写法同 TtkView 的 buildQuery / applyQuery（纯函数，不碰 Vue）：
+   · 与默认值相同的字段不写入——默认视图保持干净的 /#/ammo，分享链接只带差异项；
+     dir 只在与该排序键的默认方向（SORT_DIR）不同时才写入，
+     ?sort=price 与 ?sort=price&dir=desc 等价；
+   · 非法值一律丢弃回默认：signal 须在 SIGNALS 内，sort 须在 SORTS 内，dir 只认 asc / desc
+     （缺省或非法回 SORT_DIR[sort]），grade 须为正整数，dayTrade 只认 '1'，q 沿用深链口径
+     trim 后截断 40 字；同名参数重复时 vue-router 给的是数组，按 typeof 串防御；
+   · 还原只在 setup 阶段执行一次，且必须先于 watch(state) 注册（watch 注册之后再写 state
+     会多发一次 router.replace）。此后任意字段变化由 watch(state) 用 router.replace 回写：
+     replace 不进历史栈，打字 / 切筛选不产生可回退记录，history.state.back 原样保留，
+     详情页返回不受影响；App.vue 的回顶守卫按 route.path 前后对比，同路径只改 query 不会被
+     拽回顶部。
+   用途：手机端点行进 /ammo/item/:name 再返回时行情页整个重新挂载（App.vue 路由视图按
+   path 作 key、无 KeepAlive），筛选 / 排序 / 搜索全靠这里从 URL 还原；TTK 页「现价」入口的
+   /ammo?q=弹名 深链沿用 q 键。 */
+function buildQuery(s) {
+  const out = {}
+  if (s.signal !== 'all') out.signal = s.signal
+  if (s.grade) out.grade = String(s.grade)
+  if (s.dayTrade) out.dayTrade = '1'
+  const q = s.q.trim().slice(0, 40)
+  if (q) out.q = q
+  if (s.sort !== 'signal') out.sort = s.sort
+  if (s.dir && s.dir !== SORT_DIR[s.sort]) out.dir = s.dir
+  return out
+}
+function applyQuery(s, query) {
+  if (typeof query.signal === 'string' && SIGNALS.some((x) => x.v === query.signal)) s.signal = query.signal
+  const g = Number(query.grade)
+  if (typeof query.grade === 'string' && Number.isInteger(g) && g > 0) s.grade = g
+  if (query.dayTrade === '1') s.dayTrade = true
+  if (typeof query.q === 'string' && query.q.trim()) s.q = query.q.trim().slice(0, 40)
+  const sort = typeof query.sort === 'string' && SORTS.some((x) => x.v === query.sort) ? query.sort : 'signal'
+  s.sort = sort
+  // signal 是复合排序、不参与方向切换：恒为 null，免得 URL 带着 dir 时给「信号优先」画出方向箭头
+  const dirOk = query.dir === 'asc' || query.dir === 'desc'
+  s.dir = SORT_DIR[sort] && dirOk ? query.dir : SORT_DIR[sort]
+}
+applyQuery(state, route.query)
+
+/* 筛选 / 排序 / 搜索词一变就把 query 写回地址栏（同 TtkView：搜索框每敲一字触发一次
+   replace，不加去抖；openFromSell / clearFilters 同一 tick 内的多次赋值只触发一次回调） */
+watch(state, () => {
+  router.replace({ path: route.path, query: buildQuery(state) })
+})
+
 const SIGNAL_ORDER = { BUY: 0, SELL: 1, WATCH: 2, WAIT: 3 }
 const items = computed(() => market.value?.items || [])
 
@@ -653,10 +704,6 @@ function onThPopToggle(e) {
 onMounted(() => {
   prevTitle = document.title
   document.title = '三角洲行动 · 子弹行情'
-  // 深链回填：/ammo?q=弹名（TTK 页「现价」入口跳转进来直接筛到该弹）。
-  // 只在进入时消费一次，之后的搜索词变化属用户本地状态，不回写 URL
-  const q = typeof route.query.q === 'string' ? route.query.q.trim().slice(0, 40) : ''
-  if (q) state.q = q
   clockTimer = setInterval(() => { nowTs.value = Date.now() }, 60 * 1000)
   mqNarrow.addEventListener('change', onMqChange)
   document.addEventListener('toggle', onThPopToggle, true) // 捕获：toggle 不冒泡

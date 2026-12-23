@@ -7,6 +7,7 @@
 //   node server/smoke.mjs <baseUrl> <shotsDir>
 // 注意：src/router.js 用 createWebHashHistory（hash 路由，静态托管免 SPA fallback），
 //       当前十一个入口：/#/ammo radar craft secrets index trade quartermaster loadout paper ttk account（'/'→/#/ammo）。
+//       另有 /ammo 的三条附加入口：两条带 query 的深链（hash query 还原断言）、一条手机视口的返回流（点进详情页再返回）。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,6 +31,23 @@ if (typeof WebSocket === 'undefined') {
 /* CDP 端口：--remote-debugging-port=0 由内核自动分配（多实例并行天然不冲突、
    不受残留 Chrome 占口影响），实际监听地址从本实例 stderr 的
    "DevTools listening on ws://…" 行读取——归属确定，不会错连别人的 Chrome。 */
+
+/* 行情页 hash query 还原断言（AmmoMarketView.vue buildQuery / applyQuery）：读控制条的选中态、
+   搜索框、全表行与地址栏，供下面三条 /ammo 附加入口共用；extra 是返回流追加的字段 */
+const AMMO_QUERY_STATE = `{
+  tabs: document.querySelectorAll('.site-topbar .tab').length,
+  hash: location.hash,
+  signal: (document.querySelector('[aria-label="信号筛选"] .chip[aria-pressed="true"]') || {textContent: null}).textContent?.trim() ?? null,
+  grade: (document.querySelector('[aria-label="品级筛选"] .chip[aria-pressed="true"]') || {textContent: null}).textContent?.trim() ?? null,
+  dayTrade: (document.querySelector('[aria-label="持有周期筛选"] .chip-dt') || {getAttribute: () => null}).getAttribute('aria-pressed') ?? null,
+  q: (document.querySelector('.page input.search') || {value: null}).value ?? null,
+  sort: (document.querySelector('[aria-label="排序"] .chip[aria-pressed="true"]') || {textContent: null}).textContent?.trim() ?? null,
+  sortTitle: (document.querySelector('[aria-label="排序"] .chip[aria-pressed="true"]') || {getAttribute: () => null}).getAttribute('title') ?? null,
+  rows: document.querySelectorAll('.page .tbl tbody tr.data-row').length,
+  rowNames: [...document.querySelectorAll('.page .tbl tbody tr.data-row .a-name')].slice(0, 3).map((e) => e.textContent.trim()),
+  count: (document.querySelector('.page .tbl-zone')?.closest('section')?.querySelector('.block-h .bhc') || {textContent: null}).textContent?.trim() ?? null
+}`;
+const ammoAssert = (extra) => `JSON.stringify(Object.assign(${AMMO_QUERY_STATE}${extra ? `, { ${extra} }` : ''}))`;
 
 // 每个 tab：路由路径（用于报告）、实际访问 URL、截图文件名、DOM 断言
 const ROUTES = [
@@ -100,6 +118,65 @@ const ROUTES = [
       stateCards: document.querySelectorAll('.page .state-card').length
     })`,
     ok: s => s.tabs === 11 && s.activeTab === '子弹行情' && (s.h1 || '').includes('子弹价格监控') && (s.blocks >= 1 || s.stateCards >= 1),
+  },
+  {
+    // 行情页 hash query 还原：有效值逐字段还原进控制条。URL 故意用非规范键序——若实现在挂载时
+    // 误触发 router.replace，键序会被改写成 buildQuery 的顺序，下面的 hash 等值断言即失败
+    route: '/ammo?q=M995&dir=asc&sort=price&dayTrade=1&grade=4&signal=BUY', file: 'ammo-query.png', expectActive: '子弹行情',
+    ready: `document.querySelectorAll('.site-topbar .tab').length === 11
+            && !!document.querySelector('.wrap.page .compact-head h1')
+            && (document.querySelectorAll('.page .block').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+    assert: ammoAssert(),
+    ok: s => s.tabs === 11 && s.hash === '#/ammo?q=M995&dir=asc&sort=price&dayTrade=1&grade=4&signal=BUY'
+      && (s.signal || '').startsWith('买入') && s.grade === '4' && s.dayTrade === 'true' && s.q === 'M995'
+      && s.sort === '当前价格' && s.sortTitle === '当前升序，再点切换方向',
+  },
+  {
+    // 非法值一律丢弃回默认：signal / grade / dayTrade 不合法视作未提供；sort=price 合法但缺 dir 时
+    // 回落该键的默认方向（降序，见 SORT_DIR）；URL 原样保留、不被改写
+    route: '/ammo?sort=price&signal=HACK&grade=abc&dayTrade=true', file: 'ammo-query-invalid.png', expectActive: '子弹行情',
+    ready: `document.querySelectorAll('.site-topbar .tab').length === 11
+            && !!document.querySelector('.wrap.page .compact-head h1')
+            && (document.querySelectorAll('.page .block').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+    assert: ammoAssert(),
+    ok: s => s.tabs === 11 && s.hash === '#/ammo?sort=price&signal=HACK&grade=abc&dayTrade=true'
+      && (s.signal || '').startsWith('全部') && s.grade === '全部品级' && s.dayTrade === 'false' && s.q === ''
+      && s.sort === '当前价格' && s.sortTitle === '当前降序，再点切换方向',
+  },
+  {
+    // 行情页返回流（本改动的主要承诺，改动前必失败）：手机视口下点品级 4、点「当前价格」排序、
+    // 再点一次切成升序，点行进详情页，点「返回行情全表」，断言地址栏、chip、方向与行列表都和
+    // 离开时一致。行点击只在 ≤680px 视口才跳详情页（桌面是行内展开），所以自带 viewport；
+    // 等待一律用 until 轮询（返回后行情页先出骨架，等它重新就绪）。末尾把控制条滚进视口，
+    // 让截图拍得到保留下来的 chip（.reveal 区块要进视口才显示）
+    route: '/ammo', name: '/ammo(返回流)', file: 'ammo-return.png', expectActive: '子弹行情',
+    viewport: { width: 390, height: 844, deviceScaleFactor: 2, mobile: true },
+    ready: `document.querySelectorAll('.site-topbar .tab').length === 11
+            && !!document.querySelector('.wrap.page .compact-head h1')
+            && (document.querySelectorAll('.page .block').length >= 1 || document.querySelectorAll('.page .state-card').length >= 1)`,
+    steps: [
+      { eval: `document.querySelector('[aria-label="品级筛选"] .chip:nth-child(3)').click(); true` },
+      { until: `location.hash === '#/ammo?grade=4'`, untilMs: 5000 },
+      { eval: `document.querySelector('[aria-label="排序"] .chip:nth-child(5)').click(); true` },
+      { until: `location.hash === '#/ammo?grade=4&sort=price'`, untilMs: 5000 },
+      { eval: `document.querySelector('[aria-label="排序"] .chip:nth-child(5)').click(); true` },
+      { until: `location.hash === '#/ammo?grade=4&sort=price&dir=asc'`, untilMs: 5000 },
+      { eval: `window.__wfA = { rows: document.querySelectorAll('.page .tbl tbody tr.data-row').length, names: [...document.querySelectorAll('.page .tbl tbody tr.data-row .a-name')].map((e) => e.textContent.trim()) }; document.querySelector('.page .tbl tbody tr.data-row').click(); true` },
+      { until: `!!document.querySelector('.wrap.page.dt .dt-title')` },
+      { eval: `document.querySelector('.dt-head .back').click(); true` },
+      { until: `location.hash === '#/ammo?grade=4&sort=price&dir=asc' && !!document.querySelector('.page input.search') && document.querySelectorAll('.page .tbl tbody tr.data-row').length >= 1` },
+      { wait: 300 },
+      { eval: `document.querySelector('.page .ctl-bar').scrollIntoView({ block: 'center' }); true` },
+      { wait: 900 },
+      { eval: `window.__wfB = { rows: document.querySelectorAll('.page .tbl tbody tr.data-row').length, names: [...document.querySelectorAll('.page .tbl tbody tr.data-row .a-name')].map((e) => e.textContent.trim()) }; window.__wfB.same = window.__wfB.rows === window.__wfA.rows && JSON.stringify(window.__wfB.names) === JSON.stringify(window.__wfA.names); true` },
+    ],
+    assert: ammoAssert('same: !!window.__wfB?.same'),
+    ok: s => {
+      const m = /^(\d+) \/ \d+ 种$/.exec(s.count || '');
+      return s.tabs === 11 && s.hash === '#/ammo?grade=4&sort=price&dir=asc' && s.grade === '4'
+        && s.sort === '当前价格' && s.sortTitle === '当前升序，再点切换方向'
+        && s.rows >= 1 && s.same === true && !!m && Number(m[1]) === s.rows;
+    },
   },
   {
     // 异动雷达（MarketRadarView）：断言口径同子弹行情——离开 loading 到任一
@@ -230,6 +307,32 @@ let ws = null;
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
+/* ---------- 可选交互流（ROUTES 条目的 steps 字段，默认没有）：就绪后依次执行，供「点进再返回」
+   这类要走完一段动线的入口用。三种步骤：
+     eval   页面内表达式（键入搜索词、点行、点返回之类），执行后固定歇 300ms
+     wait   固定等待毫秒
+     until  轮询等待的表达式（每 200ms 一次，直到 untilMs 毫秒，默认 15000）；超时不单独报错，
+            后面的 assert 读到的就是没走完的状态，ok 判定自然不过 ---------- */
+async function runSteps(S, steps) {
+  for (const st of steps || []) {
+    if (st.wait) { await sleep(st.wait); continue; }
+    if (st.eval) {
+      await S('Runtime.evaluate', { expression: st.eval, returnByValue: true });
+      await sleep(300);
+      continue;
+    }
+    if (st.until) {
+      for (let i = 0; i < Math.ceil((st.untilMs ?? 15000) / 200); i++) {
+        await sleep(200);
+        try {
+          const r = await S('Runtime.evaluate', { expression: st.until, returnByValue: true });
+          if (r.result.value === true) break;
+        } catch { /* 导航瞬间 evaluate 可能抛错，继续轮询 */ }
+      }
+    }
+  }
+}
+
 try {
   profileDir = fs.mkdtempSync('/tmp/smoke-vue-');
   // stderr 用 pipe 并持续消费：既读取 DevTools 监听地址，也避免从不读取的
@@ -313,7 +416,7 @@ try {
     await S('Page.enable');
     await S('Runtime.enable');
     await S('Log.enable');
-    await S('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await S('Emulation.setDeviceMetricsOverride', R.viewport || { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); // 交互流入口可自带 viewport
 
     // 每个 tab 用独立 target（独立 document），console/page error 天然按页分组
     const nav = await S('Page.navigate', { url });
@@ -327,6 +430,7 @@ try {
       if (r.result.value === true) { ready = true; break; }
     }
     await sleep(1500); // 再留 1.5s 稳定（reveal 动画/懒加载收尾）
+    if (R.steps) await runSteps(S, R.steps); // 交互流入口：走完动线再断言
 
     const ev = await S('Runtime.evaluate', { expression: R.assert, returnByValue: true });
     let state = null;
@@ -338,6 +442,7 @@ try {
 
     results.push({
       route: R.route,
+      name: R.name,
       url,
       ready,
       pass,
@@ -356,7 +461,7 @@ try {
     ok: allOk,
     base: BASE,
     summary: results.map(r =>
-      `${r.route}:${r.pass ? 'PASS' : 'FAIL'}(ready=${r.ready} ${JSON.stringify(r.state)})`).join(' | '),
+      `${r.name || r.route}:${r.pass ? 'PASS' : 'FAIL'}(ready=${r.ready} ${JSON.stringify(r.state)})`).join(' | '),
     consoleErrors,
     pageErrors,
     results,
