@@ -1,0 +1,49 @@
+/* ============================================================
+   tailwind.css — Inspira UI 组件（components/ui）的样式基座
+   只服务 components/ui 下的组件；全站手写样式仍只从 base.css / motion.css 取值。
+   · preflight 已在 tailwind.config.js 关闭：Tailwind 的元素重置会覆盖全站手写样式
+     所依赖的浏览器默认值。组件需要的那几条默认值在下方 .ui-scope 作用域内补回
+     （每个 Inspira 组件根元素挂 .ui-scope），作用域之外零影响
+   · --ui-* 语义色：Inspira 文档让颜色键指向 hsl(var(--card)) 这类变量，与项目令牌
+     --card / --accent / --border 同名，照搬会让两者互相覆盖。这里改用 --ui- 前缀，
+     取值全部对接 base.css 既有令牌（全站只有深色一档）
+   · 必须在 base.css / motion.css 之后 import：utilities 与 .wrap / .tbl 等全局类
+     同特异性，靠源序取胜
+   ============================================================ */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --ui-background: var(--bg);
+  --ui-foreground: var(--tx);
+  --ui-primary: var(--accent);
+  --ui-primary-foreground: var(--deep);
+  --ui-secondary: var(--card2);
+  --ui-secondary-foreground: var(--tx);
+  --ui-muted: var(--card2);
+  --ui-muted-foreground: var(--dim);
+  --ui-accent: var(--card2);
+  --ui-accent-foreground: var(--tx-strong);
+  --ui-destructive: var(--danger);
+  --ui-destructive-foreground: var(--tx-strong);
+  --ui-border: var(--line);
+  --ui-input: var(--line);
+  --ui-ring: var(--accent);
+  --ui-card: var(--card);
+  --ui-card-foreground: var(--tx);
+  --ui-popover: var(--panel-solid);
+  --ui-popover-foreground: var(--tx);
+}
+
+/* 作用域 preflight：Tailwind 的 border 类只设宽度与颜色，边框靠默认 border-style: solid
+   才画得出来。选择器特异性全部归零（:where），任何工具类都能覆盖它 */
+:where(.ui-scope, .ui-scope *),
+:where(.ui-scope, .ui-scope *)::before,
+:where(.ui-scope, .ui-scope *)::after {
+  box-sizing: border-box;
+  border-width: 0;
+  border-style: solid;
+  border-color: var(--ui-border);
+}
