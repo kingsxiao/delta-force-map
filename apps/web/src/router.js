@@ -17,6 +17,7 @@ const router = createRouter({
     { path: '/radar', name: 'radar', component: () => import('./views/MarketRadarView.vue') },
     { path: '/craft', name: 'craft', component: () => import('./views/CraftView.vue') },
     { path: '/secrets', name: 'secrets', component: () => import('./views/SecretsView.vue') },
+    { path: '/keycards', name: 'keycards', component: () => import('./views/KeycardSpotsView.vue') },
     { path: '/index', name: 'index', component: () => import('./views/MarketIndexView.vue') },
     { path: '/trade', name: 'trade', component: () => import('./views/TradeHouseView.vue') },
     { path: '/quartermaster', name: 'quartermaster', component: () => import('./views/QuartermasterView.vue') },

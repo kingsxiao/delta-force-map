@@ -21,6 +21,7 @@ const tabs = [
   { to: '/loadout', label: '战备差价' },
   { to: '/paper', label: '模拟盘' },
   { to: '/secrets', label: '每日密码' },
+  { to: '/keycards', label: '刷卡点' },
   { to: '/ttk', label: 'TTK 排行' },
 ]
 
@@ -44,6 +45,7 @@ const BASE_ENTRIES = [
   { k: 'p-loadout', label: '战备值差价', hint: '页面', to: '/loadout' },
   { k: 'p-paper', label: '子弹模拟盘', hint: '页面', to: '/paper' },
   { k: 'p-secrets', label: '每日密码', hint: '页面', to: '/secrets' },
+  { k: 'p-keycards', label: '刷卡点', hint: '页面', to: '/keycards' },
   { k: 'p-ttk', label: 'TTK 排行', hint: '页面', to: '/ttk' },
   { k: 'p-acc', label: '账号', hint: '页面', to: '/account' },
   { k: 's-rank', label: '枪械排行榜', hint: 'TTK · 小节', to: '/ttk', hash: 'rank' },
@@ -80,12 +82,12 @@ const kIn = ref(null)
 const kq = ref('')
 const ai = ref(0) // 方向键游标（aria-activedescendant 联动）
 const K_MAX = 14 // 命中列表上限：滚动扫读负担与「键盘可达任意项」的平衡点
-// 空查询只铺页面 + 小节（10 条）；有词才在实体池做中英文不区分大小写匹配。
+// 空查询只铺页面（账号入口排在 TTK 之后，共 11 条）；有词才在实体池做中英文不区分大小写匹配。
 // sk = 类别搜索键（枪械词条的「狙击枪/冲锋枪…」）：用户按类别搜是高频路径，
 // 类别名只出现在 hint（展示用）不参与匹配会让「狙击」一无所获
 const matched = computed(() => {
   const q = kq.value.trim().toLowerCase()
-  if (!q) return entries.value.slice(0, 10)
+  if (!q) return entries.value.slice(0, 11)
   return entries.value.filter(
     (e) =>
       e.label.toLowerCase().includes(q) ||

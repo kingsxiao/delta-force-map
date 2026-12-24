@@ -34,8 +34,8 @@ const VIEWS = [
 ];
 const SWEEP = [360, 390, 414, 479, 480, 640, 679, 680, 819, 820, 1023, 1024, 1280, 1920];
 
-/* ---------- 页面表：就绪判定口径与 server/smoke.mjs 对齐（顶栏 11 个 tab + 离开骨架态） ---------- */
-const TABS = `document.querySelectorAll('.site-topbar .tab').length === 11`;
+/* ---------- 页面表：就绪判定口径与 server/smoke.mjs 对齐（顶栏 12 个 tab + 离开骨架态） ---------- */
+const TABS = `document.querySelectorAll('.site-topbar .tab').length === 12`;
 const HEAD = `!!document.querySelector('.wrap.page .compact-head h1')`;
 const STATE = `document.querySelectorAll('.page .state-card').length >= 1`;
 const done = (extra) => `${TABS} && !document.querySelector('.page .sk-view') && (${extra})`;
@@ -58,6 +58,8 @@ const PAGES = [
     ready: done(`${HEAD} && (document.querySelectorAll('.page .acc-equity').length >= 1 || ${STATE})`) },
   { id: 'secrets', title: '每日密码', route: '/secrets',
     ready: done(`${HEAD} && (document.querySelectorAll('.page .sec-grid').length >= 1 || ${STATE})`) },
+  { id: 'keycards', title: '刷卡点', route: '/keycards',
+    ready: done(`${HEAD} && document.querySelectorAll('.page .kc-mk').length >= 1`) },
   { id: 'ttk', title: 'TTK 排行', route: '/ttk',
     ready: done(`document.querySelectorAll('.ttk-page').length === 1 && document.querySelectorAll('.rk-row').length >= 1`) },
   { id: 'account', title: '账号（未登录）', route: '/account',
